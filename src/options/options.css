@@ -121,6 +121,22 @@ body {
   opacity: 0.6;
 }
 
+.sub-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 0 0 16px;
+  border-top: 1px solid var(--border-color);
+  border-left: 2px solid var(--border-color);
+}
+
+.sub-setting-item .setting-desc code {
+  background: var(--border-color);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+
 .setting-info {
   display: flex;
   flex-direction: column;
@@ -303,6 +319,11 @@ input:checked + .slider:before {
 .badge-ad {
   background: rgba(245, 158, 11, 0.2);
   color: #fbbf24;
+}
+
+.badge-compat {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
 }
 
 .badge-resume {

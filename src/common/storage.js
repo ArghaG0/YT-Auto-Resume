@@ -6,6 +6,8 @@ import { DEFAULT_SETTINGS, STORAGE_KEYS } from './constants.js';
 
 // In-memory cache of settings to eliminate redundant storage IPC reads
 let settingsCache = null;
+// Serializes read-modify-write updates so rapid consecutive UI toggles never overwrite each other
+let settingsWriteQueue = Promise.resolve();
 
 /**
  * Returns the currently cached settings if available.
@@ -39,6 +41,33 @@ export function isExtensionContextValid() {
 }
 
 /**
+ * Resolves settings object safely with backward-compatible migration from v1.0.1.
+ * Maps legacy `adControlEnabled` to `adBlockingEnabled` without touching `autoResumeEnabled`
+ * and drops removed `autoClickSkip`.
+ * @param {Record<string, any>} raw
+ * @returns {typeof DEFAULT_SETTINGS}
+ */
+function normalizeSettings(raw) {
+  const adBlocking = typeof raw.adBlockingEnabled === 'boolean'
+    ? raw.adBlockingEnabled
+    : typeof raw.adControlEnabled === 'boolean'
+      ? raw.adControlEnabled
+      : DEFAULT_SETTINGS.adBlockingEnabled;
+
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_SETTINGS.enabled,
+    autoResumeEnabled: typeof raw.autoResumeEnabled === 'boolean' ? raw.autoResumeEnabled : DEFAULT_SETTINGS.autoResumeEnabled,
+    adBlockingEnabled: adBlocking,
+    cosmeticFilteringEnabled: typeof raw.cosmeticFilteringEnabled === 'boolean' ? raw.cosmeticFilteringEnabled : DEFAULT_SETTINGS.cosmeticFilteringEnabled,
+    networkFilteringEnabled: typeof raw.networkFilteringEnabled === 'boolean' ? raw.networkFilteringEnabled : DEFAULT_SETTINGS.networkFilteringEnabled,
+    inStreamAdHandlingEnabled: typeof raw.inStreamAdHandlingEnabled === 'boolean' ? raw.inStreamAdHandlingEnabled : DEFAULT_SETTINGS.inStreamAdHandlingEnabled,
+    youtubeEnabled: typeof raw.youtubeEnabled === 'boolean' ? raw.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
+    youtubeMusicEnabled: typeof raw.youtubeMusicEnabled === 'boolean' ? raw.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
+    diagnosticsEnabled: typeof raw.diagnosticsEnabled === 'boolean' ? raw.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled,
+  };
+}
+
+/**
  * Retrieves the current settings with fallback to cached settings or defaults.
  * Does not invoke storage or throw when extension context is invalidated.
  * @returns {Promise<typeof DEFAULT_SETTINGS>}
@@ -57,15 +86,7 @@ export async function getSettings() {
       return { ...DEFAULT_SETTINGS };
     }
 
-    const resolved = {
-      enabled: typeof stored.enabled === 'boolean' ? stored.enabled : DEFAULT_SETTINGS.enabled,
-      autoResumeEnabled: typeof stored.autoResumeEnabled === 'boolean' ? stored.autoResumeEnabled : DEFAULT_SETTINGS.autoResumeEnabled,
-      adControlEnabled: typeof stored.adControlEnabled === 'boolean' ? stored.adControlEnabled : DEFAULT_SETTINGS.adControlEnabled,
-      autoClickSkip: typeof stored.autoClickSkip === 'boolean' ? stored.autoClickSkip : DEFAULT_SETTINGS.autoClickSkip,
-      youtubeEnabled: typeof stored.youtubeEnabled === 'boolean' ? stored.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
-      youtubeMusicEnabled: typeof stored.youtubeMusicEnabled === 'boolean' ? stored.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
-      diagnosticsEnabled: typeof stored.diagnosticsEnabled === 'boolean' ? stored.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled,
-    };
+    const resolved = normalizeSettings(stored);
     settingsCache = { ...resolved };
     return resolved;
   } catch (err) {
@@ -83,24 +104,28 @@ export async function getSettings() {
  * @param {Partial<typeof DEFAULT_SETTINGS>} partialSettings
  * @returns {Promise<boolean>}
  */
-export async function saveSettings(partialSettings) {
-  try {
-    if (!isExtensionContextValid() || !chrome.storage?.local) {
+export function saveSettings(partialSettings) {
+  const op = settingsWriteQueue.then(async () => {
+    try {
+      if (!isExtensionContextValid() || !chrome.storage?.local) {
+        return false;
+      }
+
+      const current = await getSettings();
+      const updated = normalizeSettings({ ...current, ...partialSettings });
+      await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: updated });
+      settingsCache = { ...updated };
+      return true;
+    } catch (err) {
+      const isInvalidated = err instanceof Error && err.message?.includes('Extension context invalidated');
+      if (!isInvalidated) {
+        console.error('[YouTube Auto Resume] Failed to save settings:', err);
+      }
       return false;
     }
-
-    const current = await getSettings();
-    const updated = { ...current, ...partialSettings };
-    await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: updated });
-    settingsCache = { ...updated };
-    return true;
-  } catch (err) {
-    const isInvalidated = err instanceof Error && err.message?.includes('Extension context invalidated');
-    if (!isInvalidated) {
-      console.error('[YouTube Auto Resume] Failed to save settings:', err);
-    }
-    return false;
-  }
+  });
+  settingsWriteQueue = op.catch(() => {});
+  return op;
 }
 
 /**
@@ -116,15 +141,7 @@ export function onSettingsChanged(callback) {
   const listener = (changes, areaName) => {
     if (areaName === 'local' && changes[STORAGE_KEYS.SETTINGS]) {
       const newValue = changes[STORAGE_KEYS.SETTINGS].newValue || DEFAULT_SETTINGS;
-      const updated = {
-        enabled: typeof newValue.enabled === 'boolean' ? newValue.enabled : DEFAULT_SETTINGS.enabled,
-        autoResumeEnabled: typeof newValue.autoResumeEnabled === 'boolean' ? newValue.autoResumeEnabled : DEFAULT_SETTINGS.autoResumeEnabled,
-        adControlEnabled: typeof newValue.adControlEnabled === 'boolean' ? newValue.adControlEnabled : DEFAULT_SETTINGS.adControlEnabled,
-        autoClickSkip: typeof newValue.autoClickSkip === 'boolean' ? newValue.autoClickSkip : DEFAULT_SETTINGS.autoClickSkip,
-        youtubeEnabled: typeof newValue.youtubeEnabled === 'boolean' ? newValue.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
-        youtubeMusicEnabled: typeof newValue.youtubeMusicEnabled === 'boolean' ? newValue.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
-        diagnosticsEnabled: typeof newValue.diagnosticsEnabled === 'boolean' ? newValue.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled,
-      };
+      const updated = normalizeSettings(newValue);
       settingsCache = { ...updated };
       callback(updated);
     }
@@ -141,7 +158,7 @@ export function onSettingsChanged(callback) {
 /**
  * Evaluates whether a specific feature is effectively active given current settings and domain.
  * @param {typeof DEFAULT_SETTINGS} settings
- * @param {'autoResume'|'adControl'} feature
+ * @param {'autoResume'|'adBlocking'|'cosmeticFiltering'|'networkFiltering'|'inStreamAdHandling'} feature
  * @param {string} [domain]
  * @returns {boolean}
  */
@@ -162,8 +179,17 @@ export function isFeatureEffective(settings, feature, domain = typeof window !==
   if (feature === 'autoResume') {
     return Boolean(settings.autoResumeEnabled);
   }
-  if (feature === 'adControl') {
-    return Boolean(settings.adControlEnabled && settings.autoClickSkip);
+  if (feature === 'adBlocking') {
+    return Boolean(settings.adBlockingEnabled);
+  }
+  if (feature === 'cosmeticFiltering') {
+    return Boolean(settings.adBlockingEnabled && settings.cosmeticFilteringEnabled);
+  }
+  if (feature === 'networkFiltering') {
+    return Boolean(settings.adBlockingEnabled && settings.networkFilteringEnabled);
+  }
+  if (feature === 'inStreamAdHandling') {
+    return Boolean(settings.adBlockingEnabled && settings.inStreamAdHandlingEnabled);
   }
   return false;
 }

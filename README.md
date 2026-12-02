@@ -4,9 +4,9 @@
 [![Version](https://img.shields.io/badge/version-1.0.1-blue.svg)](https://github.com/ArghaG0/YT-Auto-Resume/releases)
 [![Manifest V3](https://img.shields.io/badge/manifest-v3-green.svg)](https://developer.chrome.com/docs/extensions/mv3/intro/)
 
-A lightweight, privacy-first **Manifest V3** browser extension that provides uninterrupted YouTube playback:
+A lightweight, privacy-first **Manifest V3** browser extension designed for uninterrupted YouTube playback:
 1. **Auto-resumes playback** when paused by inactivity interruptions (*"Video paused. Continue watching?"*).
-2. **Automates clicking "Skip ad" controls** as soon as they become visible and enabled, without blocking requests or violating YouTube policies.
+2. **MV3 Ad Blocking** combining declarative cosmetic CSS hiding, scoped `declarativeNetRequest` ad/beacon filtering, fail-closed compatibility rollback, and optional opt-in in-stream mitigation without any Auto Skip button clicking.
 
 Normal user pauses (spacebar, click, media keys) are always respected. Distributed directly via **GitHub Releases** for Chromium-based browsers (Chrome, Edge, Brave, Opera, Vivaldi).
 
@@ -15,13 +15,12 @@ Normal user pauses (spacebar, click, media keys) are always respected. Distribut
 ## Features
 
 - **Inactivity Prompt Auto-Resume:** Automatically confirms YouTube's inactivity confirmation modal across all interface languages (English, Spanish, German, Japanese, Hindi, French, etc.) via deep Shadow DOM traversal (`<ytd-popup-container yt-confirm-dialog-renderer>`).
-- **Safe & Compliant Skip Ad Automation:** Automatically clicks visible, interactable "Skip ad" buttons as soon as countdown timers elapse. Strictly adheres to store policies: zero network request blocking, zero stream interception, and fail-closed safety.
-- **Two-Tier Scoped MutationObserver (Near-Zero Overhead):** Monitors `#movie_player` class only during normal video playback (0% subtree DOM mutations). Attaches scoped observers to ad overlays strictly while advertisements are actively playing, disconnecting immediately upon completion.
-- **Ad Pod & Consecutive Ad Support:** Tracks individual ad units (e.g. "Ad 1 of 2" followed by "Ad 2 of 2") via an in-memory lifecycle state machine (FSM) without getting stuck or locked out.
+- **Zero-Overhead Scoped Observation:** Monitors `<ytd-popup-container>` and `#movie_player` class attributes cleanly with automatic SPA navigation recovery and detached-node self-healing.
 - **Minimized Window Resilience:** Features a bounded debounce engine (200ms ceiling) that counteracts Chromium's background timer clamping ($\ge 1,000\text{ ms}$) when windows are minimized or occluded on Windows.
-- **Two-Phase Playback & Skip Verification:** Distinguishes action dispatch from playback transition verification, confirming actual resumption within 1,500ms before marking actions completed.
-- **Comprehensive Local Diagnostics & Filtering:** Captures diagnostic events across both engines in a local FIFO ring buffer with category filters (`[Inactivity]`, `[Ad Control]`, `[All]`).
-- **Independent Feature Toggles:** Independent master and sub-feature switches in the toolbar popup and options page.
+- **Two-Phase Playback Verification:** Separates button click dispatch from playback verification, confirming actual resumption within 1,500ms before marking actions completed.
+- **Declarative MV3 Ad Blocking & Compatibility Guard:** Uses static `declarativeNetRequest` rules (`src/rules/ad-blocking-rules.json`) for verifiable ad/beacon hosts, declarative cosmetic CSS (`cosmetic-filters.css`) for off-player banners/promoted cards, a fail-closed Compatibility Manager circuit breaker for playback/anti-adblock errors, and optional opt-in muted speed-up for unblocked in-stream ads (zero Skip Ad clicking; server-stitched SSAI video segments cannot be stripped at the network layer).
+- **Comprehensive Local Diagnostics & Filtering:** Captures diagnostic events in a local FIFO ring buffer with category filters (`All`, `Auto Resume`, `Ad Blocking`, `Compatibility`).
+- **Independent Feature & Sub-Toggles:** Independent controls for Auto Resume, Ad Blocking, Network Filtering (DNR), Cosmetic Filtering, and experimental In-Stream Mitigation.
 - **100% Private & Local:** Zero analytics, telemetry, or external network requests. Settings and bounded diagnostics remain strictly on your local machine.
 
 ---
@@ -73,7 +72,8 @@ YouTube Auto Resume requests the absolute minimum permissions required:
 | :--- | :--- |
 | `storage` | Stores your enable/disable preferences and local diagnostic logs locally in `chrome.storage.local`. |
 | `activeTab` | Allows the toolbar popup to detect whether the current tab is `youtube.com` to display live status. |
-| `*://*.youtube.com/*` | Injects the content script to observe the inactivity modal on YouTube pages. |
+| `declarativeNetRequest` | Enforces scoped static network rules blocking verifiable ad-serving and telemetry endpoints without modifying video streams. |
+| `*://*.youtube.com/*` | Injects the content script and off-player cosmetic CSS on YouTube pages. |
 
 ---
 

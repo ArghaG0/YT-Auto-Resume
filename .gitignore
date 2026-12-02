@@ -8,7 +8,7 @@ dist/
 plans/
 /plans
 
-# Test Artifacts, Directory & Coverage
+# Test Artifacts & Coverage
 /test/
 coverage/
 .vitest/
@@ -19,6 +19,8 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .cache/
+src/_metadata/
+_metadata/
 
 # Environment & Secrets
 .env

@@ -5,11 +5,24 @@
   "description": "Automatically resumes YouTube playback paused by inactivity continue-watching prompts.",
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "declarativeNetRequest"
   ],
   "host_permissions": [
     "*://*.youtube.com/*"
   ],
+  "background": {
+    "service_worker": "background/background.bundle.js"
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "ad_blocking_rules",
+        "enabled": false,
+        "path": "rules/ad-blocking-rules.json"
+      }
+    ]
+  },
   "action": {
     "default_popup": "popup/popup.html",
     "default_title": "YouTube Auto Resume",
@@ -28,6 +41,9 @@
     {
       "matches": [
         "*://*.youtube.com/*"
+      ],
+      "css": [
+        "content/ad-blocker/cosmetic-filters.css"
       ],
       "js": [
         "content/content.bundle.js"

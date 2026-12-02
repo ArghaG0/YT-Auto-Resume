@@ -9,10 +9,10 @@ import { logDiagnosticEvent, updateCachedSettings } from '../common/logger.js';
 import { detectInactivityPrompt, isElementVisible } from './auto-resume/detector.js';
 import { findContinueButton, dispatchContinueAction } from './auto-resume/actions.js';
 import { PromptDeduplicator } from './auto-resume/deduplicator.js';
-import { detectAdState, findSkipButton } from './ad-blocker/ad-detector.js';
-import { AdLifecycleStateMachine, AD_STATES } from './ad-blocker/ad-state-machine.js';
-import { AdUnitDeduplicator } from './ad-blocker/ad-deduplicator.js';
-import { executeSkipAction, verifySkipTransition } from './ad-blocker/ad-actions.js';
+import { detectAdState } from './ad-blocker/ad-detector.js';
+import { syncCosmeticFiltering, cleanupCosmeticFiltering } from './ad-blocker/cosmetic-controller.js';
+import { CompatibilityManager } from './ad-blocker/compatibility-manager.js';
+import { InStreamAdHandler } from './ad-blocker/in-stream-handler.js';
 
 /**
  * Captures comprehensive video player telemetry for structured diagnostics.
@@ -61,15 +61,38 @@ export class YouTubeAutoResumeCoordinator {
     this.navFinishListener = null;
     this.navDataListener = null;
 
-    // Ad Control Engine properties
-    this.adFsm = new AdLifecycleStateMachine();
-    this.adDeduplicator = new AdUnitDeduplicator();
+    // Ad Blocking Engine properties
+    this.observedPlayer = null;
     this.playerObserver = null; // Tier 1 observer (watching #movie_player class only)
-    this.adModuleObserver = null; // Tier 2 observer (watching ad overlay only during ads)
     this.playerBootstrapObserver = null;
-    this.adDebounceTimer = null;
-    this.isAdProcessing = false;
     this.lastLoggedAdUnitId = null;
+    this.inStreamHandler = new InStreamAdHandler();
+    this.compatibilityManager = new CompatibilityManager({
+      onTrip: () => {
+        this.lastLoggedAdUnitId = null;
+        this.inStreamHandler.restore();
+        cleanupCosmeticFiltering();
+        this.notifyCompatibilityState(true);
+      },
+    });
+  }
+
+  /**
+   * Notifies background worker of compatibility circuit-breaker state changes so DNR
+   * rulesets pause/restore safely across the browser session.
+   * @param {boolean} tripped
+   */
+  notifyCompatibilityState(tripped) {
+    try {
+      if (isExtensionContextValid() && typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+        const res = chrome.runtime.sendMessage({ type: 'COMPATIBILITY_CIRCUIT_STATE', tripped });
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {});
+        }
+      }
+    } catch {
+      // Safe no-op when messaging is unavailable (e.g. unit tests)
+    }
   }
 
   /**
@@ -82,6 +105,9 @@ export class YouTubeAutoResumeCoordinator {
 
     this.settings = await getSettings();
     updateCachedSettings(this.settings);
+    this.compatibilityManager.attachScopedErrorObserver();
+    await this.compatibilityManager.evaluate();
+    await this.syncAdBlockingState();
     await logDiagnosticEvent(DIAGNOSTIC_EVENTS.CONTENT_SCRIPT_INITIALIZED, {
       version: '1.0.1',
       enabled: this.settings?.enabled,
@@ -95,18 +121,22 @@ export class YouTubeAutoResumeCoordinator {
       }
       this.settings = newSettings;
       updateCachedSettings(newSettings);
+      if (!newSettings.enabled || !newSettings.adBlockingEnabled) {
+        this.compatibilityManager.reset();
+      }
+      await this.syncAdBlockingState();
+      await this.evaluateAdState();
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.SETTINGS_UPDATED, {
         enabled: newSettings.enabled,
         autoResumeEnabled: newSettings.autoResumeEnabled,
-        adControlEnabled: newSettings.adControlEnabled,
-        autoClickSkip: newSettings.autoClickSkip,
+        adBlockingEnabled: newSettings.adBlockingEnabled,
+        cosmeticFilteringEnabled: newSettings.cosmeticFilteringEnabled,
+        inStreamAdHandlingEnabled: newSettings.inStreamAdHandlingEnabled,
         youtubeEnabled: newSettings.youtubeEnabled,
       });
       if (!this.settings.enabled) {
         this.deduplicator.reset();
-        this.adDeduplicator.reset();
-        this.adFsm.reset();
-        this.teardownTier2Observer();
+        this.lastLoggedAdUnitId = null;
       }
     });
 
@@ -119,8 +149,8 @@ export class YouTubeAutoResumeCoordinator {
     // Start observing DOM for inactivity prompts
     this.startObservation();
 
-    // Start observing #movie_player for advertisements (Two-Tier Scoped Observer)
-    this.startPlayerObservation();
+    // Start observing #movie_player for ad state transitions
+    await this.startPlayerObservation();
   }
 
   /**
@@ -145,36 +175,69 @@ export class YouTubeAutoResumeCoordinator {
   }
 
   /**
+   * Restores saved pre-ad playback state synchronously and logs diagnostics if changed.
+   * @param {string} reason
+   * @returns {Promise<boolean>}
+   */
+  restoreInStreamState(reason) {
+    const result = this.inStreamHandler.restore();
+    if (!result.restored) {
+      return Promise.resolve(false);
+    }
+    return logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_RESTORED, {
+      reason,
+      previousMuted: result.previousMuted,
+      previousPlaybackRate: result.previousPlaybackRate,
+    }).then(() => true);
+  }
+
+  /**
+   * Synchronizes cosmetic and in-stream filtering with user settings and CompatibilityManager safety gate.
+   * @returns {Promise<boolean>}
+   */
+  async syncAdBlockingState() {
+    if (!this.compatibilityManager.isFilteringAllowed()) {
+      await this.restoreInStreamState('compatibility_blocked');
+      cleanupCosmeticFiltering();
+      return false;
+    }
+    if (!isFeatureEffective(this.settings, 'inStreamAdHandling') && this.inStreamHandler.isActive()) {
+      await this.restoreInStreamState('feature_disabled');
+    }
+    return syncCosmeticFiltering(this.settings);
+  }
+
+  /**
+   * Handles YouTube SPA navigation resets and player observer recovery.
+   * @param {string} eventName
+   */
+  async handleSpaNavigation(eventName) {
+    if (!isExtensionContextValid()) {
+      this.destroy();
+      return;
+    }
+    this.deduplicator.reset();
+    this.lastLoggedAdUnitId = null;
+    const restorePromise = this.restoreInStreamState(`navigation:${eventName}`);
+    this.checkPlayerHealth();
+    this.compatibilityManager.attachScopedErrorObserver();
+    await restorePromise;
+    const recovered = await this.compatibilityManager.handleNavigation();
+    if (recovered) {
+      this.notifyCompatibilityState(false);
+    }
+    await this.syncAdBlockingState();
+    logDiagnosticEvent(DIAGNOSTIC_EVENTS.NAVIGATION_RESET, { event: eventName });
+  }
+
+  /**
    * Listens to YouTube's SPA navigation events to reset cooldown state.
    */
   setupNavigationListeners() {
     if (typeof window === 'undefined') return;
 
-    this.navFinishListener = () => {
-      if (!isExtensionContextValid()) {
-        this.destroy();
-        return;
-      }
-      this.deduplicator.reset();
-      this.adDeduplicator.reset();
-      this.adFsm.reset();
-      this.teardownTier2Observer();
-      this.lastLoggedAdUnitId = null;
-      logDiagnosticEvent(DIAGNOSTIC_EVENTS.NAVIGATION_RESET, { event: 'yt-navigate-finish' });
-    };
-
-    this.navDataListener = () => {
-      if (!isExtensionContextValid()) {
-        this.destroy();
-        return;
-      }
-      this.deduplicator.reset();
-      this.adDeduplicator.reset();
-      this.adFsm.reset();
-      this.teardownTier2Observer();
-      this.lastLoggedAdUnitId = null;
-      logDiagnosticEvent(DIAGNOSTIC_EVENTS.NAVIGATION_RESET, { event: 'yt-page-data-updated' });
-    };
+    this.navFinishListener = () => this.handleSpaNavigation('yt-navigate-finish');
+    this.navDataListener = () => this.handleSpaNavigation('yt-page-data-updated');
 
     window.addEventListener('yt-navigate-finish', this.navFinishListener);
     window.addEventListener('yt-page-data-updated', this.navDataListener);
@@ -525,7 +588,36 @@ export class YouTubeAutoResumeCoordinator {
         textSnippet: detection.textSnippet,
         reason: detection.reason,
       });
+      await this.compatibilityManager.evaluate(popupContainer);
     }
+  }
+
+  /**
+   * Health check ensuring the Tier 1 player observer is attached to the live #movie_player node.
+   * Re-bootstraps observation cleanly if YouTube detaches or replaces the player on SPA navigation.
+   * @returns {boolean}
+   */
+  checkPlayerHealth() {
+    if (typeof document === 'undefined') return false;
+
+    const currentInDom = document.querySelector(SELECTORS.MOVIE_PLAYER);
+    if (this.observedPlayer && (!this.observedPlayer.isConnected || (currentInDom && currentInDom !== this.observedPlayer))) {
+      if (this.playerObserver) {
+        this.playerObserver.disconnect();
+        this.playerObserver = null;
+      }
+      this.inStreamHandler.restore();
+      this.observedPlayer = null;
+      this.lastLoggedAdUnitId = null;
+      this.startPlayerObservation();
+      return false;
+    }
+
+    if (!this.observedPlayer && currentInDom && currentInDom.isConnected) {
+      this.startPlayerObservation();
+    }
+
+    return Boolean(this.observedPlayer?.isConnected);
   }
 
   /**
@@ -533,22 +625,25 @@ export class YouTubeAutoResumeCoordinator {
    * Generates 0 subtree mutations during ordinary video playback.
    */
   startPlayerObservation() {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined') return Promise.resolve();
 
     const player = document.querySelector(SELECTORS.MOVIE_PLAYER);
     if (player && player.isConnected) {
-      this.attachPlayerObserver(player);
-      return;
+      return this.attachPlayerObserver(player);
     }
 
     const targetRoot = document.body || document.documentElement;
-    if (!targetRoot) return;
+    if (!targetRoot) return Promise.resolve();
 
     if (this.playerBootstrapObserver) {
       this.playerBootstrapObserver.disconnect();
     }
 
     this.playerBootstrapObserver = new MutationObserver(() => {
+      if (!isExtensionContextValid()) {
+        this.destroy();
+        return;
+      }
       const p = document.querySelector(SELECTORS.MOVIE_PLAYER);
       if (p && p.isConnected) {
         this.playerBootstrapObserver?.disconnect();
@@ -561,28 +656,34 @@ export class YouTubeAutoResumeCoordinator {
       childList: true,
       subtree: true,
     });
+    return Promise.resolve();
   }
 
   /**
    * Attaches Tier 1 observer strictly watching class mutations on the player.
    * @param {Element} player
+   * @returns {Promise<void>}
    */
   attachPlayerObserver(player) {
+    if (this.playerBootstrapObserver) {
+      this.playerBootstrapObserver.disconnect();
+      this.playerBootstrapObserver = null;
+    }
     if (this.playerObserver) {
       this.playerObserver.disconnect();
     }
 
+    this.observedPlayer = player;
     this.playerObserver = new MutationObserver(() => {
       if (!isExtensionContextValid()) {
         this.destroy();
         return;
       }
-      const hasAdClass = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
-      if (hasAdClass) {
-        this.onAdStarted(player);
-      } else {
-        this.onAdEnded();
+      if (!player.isConnected) {
+        this.checkPlayerHealth();
+        return;
       }
+      this.evaluateAdState();
     });
 
     // Tier 1 config: ONLY class attribute changes, 0 childList or subtree mutations
@@ -591,120 +692,46 @@ export class YouTubeAutoResumeCoordinator {
       attributeFilter: ['class'],
     });
 
-    // Run initial scan in case player is already showing an ad
-    const hasAdClass = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
-    if (hasAdClass) {
-      this.onAdStarted(player);
-    }
+    // Run initial ad-state check without interacting with skip controls
+    return this.evaluateAdState();
   }
 
   /**
-   * Invoked when #movie_player enters ad playback state.
-   * Attaches Tier 2 observer to the ad overlay and evaluates skip button.
-   * @param {Element} player
+   * Evaluates current player ad state cleanly without any Skip Ad interaction.
    */
-  onAdStarted(player) {
+  async evaluateAdState() {
     if (!isExtensionContextValid()) {
       this.destroy();
       return;
     }
-
-    if (this.adFsm.getState() === AD_STATES.IDLE) {
-      this.adFsm.transition(AD_STATES.AD_DETECTED);
-    }
-
-    // Attach Tier 2 observer to ad overlay if not already attached
-    if (!this.adModuleObserver) {
-      const overlay = player.querySelector(SELECTORS.AD_OVERLAY) || player;
-      this.attachTier2Observer(overlay);
-    }
-
-    this.scheduleAdEvaluation();
-  }
-
-  /**
-   * Attaches Tier 2 observer scoped strictly to the ad overlay module.
-   * @param {Element} overlay
-   */
-  attachTier2Observer(overlay) {
-    if (this.adModuleObserver) {
-      this.adModuleObserver.disconnect();
-    }
-
-    this.adModuleObserver = new MutationObserver(() => {
-      this.scheduleAdEvaluation();
-    });
-
-    this.adModuleObserver.observe(overlay, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class', 'disabled', 'aria-disabled'],
-    });
-  }
-
-  /**
-   * Tears down Tier 2 observer and clears timers when an ad finishes or resets.
-   */
-  teardownTier2Observer() {
-    if (this.adModuleObserver) {
-      this.adModuleObserver.disconnect();
-      this.adModuleObserver = null;
-    }
-    if (this.adDebounceTimer) {
-      clearTimeout(this.adDebounceTimer);
-      this.adDebounceTimer = null;
-    }
-  }
-
-  /**
-   * Invoked when #movie_player exits ad playback state.
-   */
-  onAdEnded() {
-    this.teardownTier2Observer();
-    if (this.adFsm.getState() !== AD_STATES.IDLE) {
-      this.adFsm.transition(AD_STATES.AD_ENDED);
-      this.adFsm.transition(AD_STATES.IDLE);
-    }
-    this.lastLoggedAdUnitId = null;
-  }
-
-  /**
-   * Debounces ad skip evaluation (100ms) to allow DOM controls to settle.
-   */
-  scheduleAdEvaluation() {
-    if (this.adDebounceTimer) {
-      clearTimeout(this.adDebounceTimer);
-    }
-    this.adDebounceTimer = setTimeout(() => {
-      this.adDebounceTimer = null;
-      this.evaluateAdSkip();
-    }, LIMITS.AD_DEBOUNCE_MS);
-  }
-
-  /**
-   * Executes the 6-stage Ad Skip Decision Pipeline:
-   * 1. Ad Detection -> 2. FSM Update -> 3. Eligibility Resolver -> 4. Deduplication Guard -> 5. Skip Action -> 6. Transition Verifier
-   */
-  async evaluateAdSkip() {
-    if (!isExtensionContextValid()) {
-      this.destroy();
-      return;
-    }
-    if (this.isAdProcessing) return;
-
-    // Feature gating check
-    if (!isFeatureEffective(this.settings, 'adControl')) {
+    if (!isFeatureEffective(this.settings, 'adBlocking')) {
+      await this.restoreInStreamState('ad_blocking_disabled');
       return;
     }
 
-    // Stage 1: Multi-signal Ad Detection
+    const compat = await this.compatibilityManager.evaluate();
+    if (compat.tripped) {
+      await this.restoreInStreamState('compatibility_tripped');
+      return;
+    }
+
     const detection = detectAdState();
     if (detection.state === 'not_found') {
-      this.onAdEnded();
+      if (this.inStreamHandler.isActive()) {
+        await this.restoreInStreamState('ad_ended');
+      }
+      if (this.lastLoggedAdUnitId) {
+        const prevUnitId = this.lastLoggedAdUnitId;
+        this.lastLoggedAdUnitId = null;
+        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_ENDED, { adUnitId: prevUnitId });
+      }
       return;
     }
+
     if (detection.state === 'ambiguous') {
+      if (this.inStreamHandler.isActive()) {
+        await this.restoreInStreamState('ambiguous_ad_state');
+      }
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_AMBIGUOUS_STATE_IGNORED, {
         reason: detection.reason,
         details: detection.details,
@@ -712,100 +739,29 @@ export class YouTubeAutoResumeCoordinator {
       return;
     }
 
-    const { playerElement, adUnitId } = detection;
-
-    // Log AD_DETECTED once per unique ad unit
-    if (this.lastLoggedAdUnitId !== adUnitId) {
-      this.lastLoggedAdUnitId = adUnitId;
-      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId });
-    }
-
-    // Stage 2: FSM Update
-    if (this.adFsm.getState() === AD_STATES.IDLE || this.adFsm.getState() === AD_STATES.SKIP_ATTEMPTED) {
-      this.adFsm.transition(AD_STATES.AD_DETECTED, { adUnitId });
-    }
-
-    // Stage 3: Eligibility Resolver (find and verify skip button)
-    const buttonResult = findSkipButton(playerElement);
-
-    if (buttonResult.countdownActive) {
-      this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP, { adUnitId, secondsRemaining: buttonResult.secondsRemaining });
-      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_COUNTDOWN_ACTIVE, {
-        adUnitId,
-        secondsRemaining: buttonResult.secondsRemaining,
-      });
-      return;
-    }
-
-    if (!buttonResult.isReady || !buttonResult.button) {
-      return;
-    }
-
-    // Stage 4: Deduplication Guard
-    if (!this.adDeduplicator.canSkip(adUnitId)) {
-      if (this.adDeduplicator.isPending(adUnitId) || this.adDeduplicator.isHandled(adUnitId)) {
-        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DEDUPLICATION_THROTTLED, {
-          adUnitId,
-          status: this.adDeduplicator.isPending(adUnitId) ? 'pending' : 'handled',
-        });
-      }
-      return;
-    }
-
-    // Stage 5: Skip Action Dispatch
-    this.adFsm.transition(AD_STATES.SKIP_READY, { adUnitId, button: buttonResult.button });
-    this.adDeduplicator.markPending(adUnitId);
-    this.adFsm.transition(AD_STATES.SKIP_ATTEMPTED, { adUnitId });
-    this.isAdProcessing = true;
-
-    try {
-      const actionResult = executeSkipAction(buttonResult.button, adUnitId, playerElement);
-      if (!actionResult.success) {
-        this.adDeduplicator.unmark(adUnitId);
-        this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP);
-        return;
+    if (detection.state === 'ad_playing') {
+      if (detection.adUnitId && this.lastLoggedAdUnitId !== detection.adUnitId) {
+        this.lastLoggedAdUnitId = detection.adUnitId;
+        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId: detection.adUnitId });
       }
 
-      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_CLICKED, {
-        adUnitId,
-        selector: buttonResult.details?.selector || '.ytp-ad-skip-button',
-      });
-
-      // Stage 6: Playback Transition Verification
-      const outcome = await verifySkipTransition(
-        playerElement,
-        adUnitId,
-        LIMITS.AD_VERIFICATION_INITIAL_DELAY_MS,
-        LIMITS.AD_VERIFICATION_MAX_TIMEOUT_MS
-      );
-
-      if (outcome.verified) {
-        this.adDeduplicator.markSuccess(adUnitId);
-        this.adFsm.transition(AD_STATES.AD_ENDED, { adUnitId, durationMs: outcome.durationMs });
-        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_VERIFIED, {
-          adUnitId,
-          latencyMs: outcome.durationMs,
-          reason: outcome.reason,
-        });
-        if (outcome.reason === 'ad_class_cleared') {
-          this.onAdEnded();
+      if (isFeatureEffective(this.settings, 'inStreamAdHandling')) {
+        const outcome = this.inStreamHandler.apply(detection.playerElement, detection);
+        if (outcome.error) {
+          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_ERROR, {
+            adUnitId: detection.adUnitId,
+            error: outcome.error,
+          });
+        } else if (outcome.applied && outcome.changed) {
+          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_HANDLED, {
+            adUnitId: detection.adUnitId,
+            muted: outcome.muted,
+            playbackRate: outcome.playbackRate,
+          });
         }
-      } else {
-        // Verification failed (ad did not skip)
-        this.adDeduplicator.unmark(adUnitId);
-        this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP, { adUnitId, reason: outcome.reason });
-        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_VERIFY_FAILED, {
-          adUnitId,
-          durationMs: outcome.durationMs,
-          reason: outcome.reason,
-        });
+      } else if (this.inStreamHandler.isActive()) {
+        await this.restoreInStreamState('in_stream_disabled');
       }
-    } catch (err) {
-      this.adDeduplicator.unmark(adUnitId);
-      this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP);
-      console.error('[YouTube Auto Resume] Ad skip error:', err);
-    } finally {
-      this.isAdProcessing = false;
     }
   }
 
@@ -829,7 +785,11 @@ export class YouTubeAutoResumeCoordinator {
       this.playerObserver.disconnect();
       this.playerObserver = null;
     }
-    this.teardownTier2Observer();
+    this.observedPlayer = null;
+    this.lastLoggedAdUnitId = null;
+    this.inStreamHandler.restore();
+    this.compatibilityManager.destroy();
+    cleanupCosmeticFiltering();
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -847,10 +807,7 @@ export class YouTubeAutoResumeCoordinator {
       this.navDataListener = null;
     }
     this.deduplicator.reset();
-    this.adDeduplicator.reset();
-    this.adFsm.reset();
     this.isProcessing = false;
-    this.isAdProcessing = false;
     this.debounceStartTime = 0;
     this.isInitialized = false;
   }

@@ -1,15 +1,65 @@
 /**
  * Options Script for YouTube Auto Resume
- * Granular Feature Controls, Category-Filtered Diagnostics Console
+ * Granular Feature Controls, Sub-Toggles, and Category-Filtered Diagnostics Console
  */
 
 import { getSettings, saveSettings } from '../common/storage.js';
 import { getDiagnosticLogs, clearDiagnosticLogs } from '../common/logger.js';
 import { DEFAULT_SETTINGS, STORAGE_KEYS } from '../common/constants.js';
 
-document.addEventListener('DOMContentLoaded', async () => {
+/**
+ * Maps a diagnostic event name to its console filter category.
+ * @param {string} eventName
+ * @returns {'compatibility' | 'ad' | 'resume' | 'system'}
+ */
+export function getEventCategory(eventName) {
+  if (typeof eventName !== 'string') return 'system';
+  if (eventName.includes('compatibility') || eventName.includes('circuit_breaker')) {
+    return 'compatibility';
+  }
+  if (
+    eventName.startsWith('ad_') ||
+    eventName.startsWith('in_stream_') ||
+    eventName === 'cosmetic_filtering_toggled' ||
+    eventName === 'network_ruleset_synced'
+  ) {
+    return 'ad';
+  }
+  if (
+    eventName.includes('prompt') ||
+    eventName.includes('continue') ||
+    eventName.includes('button_') ||
+    eventName.includes('click_') ||
+    eventName.includes('playback') ||
+    eventName.includes('retry') ||
+    eventName.includes('cooldown') ||
+    eventName.includes('evaluation_skipped')
+  ) {
+    return 'resume';
+  }
+  return 'system';
+}
+
+/**
+ * Filters diagnostic entries for the requested UI tab.
+ * @param {Array<{ event: string, timestamp?: number, details?: string }>} logs
+ * @param {string} filter
+ */
+export function filterDiagnosticLogs(logs, filter) {
+  if (!Array.isArray(logs)) return [];
+  if (!filter || filter === 'all') return logs;
+  return logs.filter((log) => getEventCategory(log?.event) === filter);
+}
+
+/**
+ * Initializes the options page toggles, sub-toggle states, diagnostics console, and listeners.
+ */
+export async function initOptionsPage() {
   const autoResumeToggle = document.getElementById('auto-resume-toggle');
-  const autoSkipToggle = document.getElementById('auto-skip-toggle');
+  const adBlockingToggle = document.getElementById('ad-blocking-toggle');
+  const networkFilteringToggle = document.getElementById('network-filtering-toggle');
+  const cosmeticFilteringToggle = document.getElementById('cosmetic-filtering-toggle');
+  const inStreamToggle = document.getElementById('in-stream-toggle');
   const youtubeToggle = document.getElementById('youtube-toggle');
   const diagnosticsToggle = document.getElementById('diagnostics-toggle');
   const diagnosticsContainer = document.getElementById('diagnostics-console-container');
@@ -20,23 +70,37 @@ document.addEventListener('DOMContentLoaded', async () => {
   const resetDefaultsBtn = document.getElementById('reset-defaults-btn');
   const versionText = document.getElementById('version-text');
   const filterBtns = document.querySelectorAll('.btn-filter');
+  const subToggleRows = document.querySelectorAll('[data-subtoggle-row]');
 
   let activeFilter = 'all';
 
-  // Load version from manifest
-  if (typeof chrome !== 'undefined' && chrome.runtime?.getManifest) {
+  if (versionText && typeof chrome !== 'undefined' && chrome.runtime?.getManifest) {
     const manifest = chrome.runtime.getManifest();
-    if (manifest && manifest.version) {
+    if (manifest?.version) {
       versionText.textContent = `v${manifest.version}`;
     }
   }
 
-  // Load initial settings
-  const settings = await getSettings();
-  if (autoResumeToggle) autoResumeToggle.checked = settings.autoResumeEnabled;
-  if (autoSkipToggle) autoSkipToggle.checked = settings.adControlEnabled && settings.autoClickSkip;
-  if (youtubeToggle) youtubeToggle.checked = settings.youtubeEnabled;
-  if (diagnosticsToggle) diagnosticsToggle.checked = settings.diagnosticsEnabled;
+  function applySettingsToControls(settings) {
+    if (autoResumeToggle) autoResumeToggle.checked = Boolean(settings.autoResumeEnabled);
+    if (adBlockingToggle) adBlockingToggle.checked = Boolean(settings.adBlockingEnabled);
+    if (networkFilteringToggle) networkFilteringToggle.checked = Boolean(settings.networkFilteringEnabled);
+    if (cosmeticFilteringToggle) cosmeticFilteringToggle.checked = Boolean(settings.cosmeticFilteringEnabled);
+    if (inStreamToggle) inStreamToggle.checked = Boolean(settings.inStreamAdHandlingEnabled);
+    if (youtubeToggle) youtubeToggle.checked = Boolean(settings.youtubeEnabled);
+    if (diagnosticsToggle) diagnosticsToggle.checked = Boolean(settings.diagnosticsEnabled);
+
+    const adSubDisabled = !settings.adBlockingEnabled;
+    if (networkFilteringToggle) networkFilteringToggle.disabled = adSubDisabled;
+    if (cosmeticFilteringToggle) cosmeticFilteringToggle.disabled = adSubDisabled;
+    if (inStreamToggle) inStreamToggle.disabled = adSubDisabled;
+    subToggleRows.forEach((row) => {
+      row.classList.toggle('disabled', adSubDisabled);
+    });
+  }
+
+  const initialSettings = await getSettings();
+  applySettingsToControls(initialSettings);
 
   function updateConsoleVisibility(enabled) {
     if (diagnosticsContainer) {
@@ -47,59 +111,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  updateConsoleVisibility(settings.diagnosticsEnabled);
-
-  // Feature toggles
-  autoResumeToggle?.addEventListener('change', async (e) => {
-    await saveSettings({ autoResumeEnabled: e.target.checked });
-  });
-
-  autoSkipToggle?.addEventListener('change', async (e) => {
-    const isChecked = e.target.checked;
-    await saveSettings({ adControlEnabled: isChecked, autoClickSkip: isChecked });
-  });
-
-  // Surface toggles
-  youtubeToggle?.addEventListener('change', async (e) => {
-    await saveSettings({ youtubeEnabled: e.target.checked });
-  });
-
-  diagnosticsToggle?.addEventListener('change', async (e) => {
-    const isChecked = e.target.checked;
-    await saveSettings({ diagnosticsEnabled: isChecked });
-    updateConsoleVisibility(isChecked);
-  });
-
-  // Filter buttons listener
-  filterBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      filterBtns.forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      activeFilter = btn.getAttribute('data-filter') || 'all';
-      renderDiagnostics();
-    });
-  });
-
-  // Helper to determine event category
-  function getEventCategory(eventName) {
-    if (eventName.startsWith('ad_')) return 'ad';
-    if (eventName.includes('prompt') || eventName.includes('continue') || eventName.includes('playback') || eventName.includes('retry')) {
-      return 'resume';
-    }
-    return 'system';
-  }
-
-  // Render logs in monospace console
   async function renderDiagnostics() {
     if (!consoleBox) return;
 
     const allLogs = await getDiagnosticLogs();
-
-    const filteredLogs = allLogs.filter((log) => {
-      if (activeFilter === 'all') return true;
-      const cat = getEventCategory(log.event);
-      return cat === activeFilter;
-    });
+    const filteredLogs = filterDiagnosticLogs(allLogs, activeFilter);
 
     if (logCountText) {
       logCountText.textContent = `Log History (${filteredLogs.length} / ${allLogs.length})`;
@@ -117,21 +133,80 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const timeStr = new Date(log.timestamp).toLocaleTimeString();
       const cat = getEventCategory(log.event);
-      const badgeClass = cat === 'ad' ? 'badge-ad' : cat === 'resume' ? 'badge-resume' : 'badge-system';
-      const badgeText = cat === 'ad' ? '[AD]' : cat === 'resume' ? '[RESUME]' : '[SYS]';
+      const badgeMap = {
+        compatibility: { cls: 'badge-compat', label: '[COMPAT]' },
+        ad: { cls: 'badge-ad', label: '[AD]' },
+        resume: { cls: 'badge-resume', label: '[RESUME]' },
+        system: { cls: 'badge-system', label: '[SYS]' },
+      };
+      const badgeInfo = badgeMap[cat] || badgeMap.system;
 
-      row.innerHTML = `
-        <span class="log-time">[${timeStr}]</span>
-        <span class="log-badge ${badgeClass}">${badgeText}</span>
-        <span class="log-event ${log.event}">${log.event}</span>
-        <span class="log-details">${log.details ? `— ${log.details}` : ''}</span>
-      `;
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'log-time';
+      timeSpan.textContent = `[${timeStr}]`;
+
+      const badgeSpan = document.createElement('span');
+      badgeSpan.className = `log-badge ${badgeInfo.cls}`;
+      badgeSpan.textContent = badgeInfo.label;
+
+      const eventSpan = document.createElement('span');
+      eventSpan.className = `log-event ${log.event}`;
+      eventSpan.textContent = log.event;
+
+      const detailsSpan = document.createElement('span');
+      detailsSpan.className = 'log-details';
+      detailsSpan.textContent = log.details ? `— ${log.details}` : '';
+
+      row.append(timeSpan, badgeSpan, eventSpan, detailsSpan);
       consoleBox.appendChild(row);
     }
     consoleBox.scrollTop = consoleBox.scrollHeight;
   }
 
-  // Copy logs button
+  updateConsoleVisibility(initialSettings.diagnosticsEnabled);
+
+  autoResumeToggle?.addEventListener('change', async (e) => {
+    await saveSettings({ autoResumeEnabled: e.target.checked });
+  });
+
+  adBlockingToggle?.addEventListener('change', async (e) => {
+    const enabled = e.target.checked;
+    await saveSettings({ adBlockingEnabled: enabled });
+    const latest = await getSettings();
+    applySettingsToControls(latest);
+  });
+
+  networkFilteringToggle?.addEventListener('change', async (e) => {
+    await saveSettings({ networkFilteringEnabled: e.target.checked });
+  });
+
+  cosmeticFilteringToggle?.addEventListener('change', async (e) => {
+    await saveSettings({ cosmeticFilteringEnabled: e.target.checked });
+  });
+
+  inStreamToggle?.addEventListener('change', async (e) => {
+    await saveSettings({ inStreamAdHandlingEnabled: e.target.checked });
+  });
+
+  youtubeToggle?.addEventListener('change', async (e) => {
+    await saveSettings({ youtubeEnabled: e.target.checked });
+  });
+
+  diagnosticsToggle?.addEventListener('change', async (e) => {
+    const isChecked = e.target.checked;
+    await saveSettings({ diagnosticsEnabled: isChecked });
+    updateConsoleVisibility(isChecked);
+  });
+
+  filterBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      filterBtns.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeFilter = btn.getAttribute('data-filter') || 'all';
+      renderDiagnostics();
+    });
+  });
+
   copyLogsBtn?.addEventListener('click', async () => {
     const logs = await getDiagnosticLogs();
     if (logs.length === 0) return;
@@ -149,32 +224,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Clear logs button
   clearLogsBtn?.addEventListener('click', async () => {
     await clearDiagnosticLogs();
     await renderDiagnostics();
   });
 
-  // Reset to defaults
   resetDefaultsBtn?.addEventListener('click', async () => {
     const confirmed = window.confirm('Reset all YouTube Auto Resume settings to default?');
     if (confirmed) {
       await saveSettings(DEFAULT_SETTINGS);
-      if (autoResumeToggle) autoResumeToggle.checked = DEFAULT_SETTINGS.autoResumeEnabled;
-      if (autoSkipToggle) autoSkipToggle.checked = DEFAULT_SETTINGS.adControlEnabled && DEFAULT_SETTINGS.autoClickSkip;
-      if (youtubeToggle) youtubeToggle.checked = DEFAULT_SETTINGS.youtubeEnabled;
-      if (diagnosticsToggle) diagnosticsToggle.checked = DEFAULT_SETTINGS.diagnosticsEnabled;
+      applySettingsToControls(DEFAULT_SETTINGS);
       updateConsoleVisibility(DEFAULT_SETTINGS.diagnosticsEnabled);
       await clearDiagnosticLogs();
     }
   });
 
-  // Live-update log console when new events are logged from YouTube tabs
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName === 'local' && changes[STORAGE_KEYS.DIAGNOSTICS]) {
+    chrome.storage.onChanged.addListener(async (changes, areaName) => {
+      if (areaName !== 'local') return;
+      if (changes[STORAGE_KEYS.SETTINGS]) {
+        const updated = await getSettings();
+        applySettingsToControls(updated);
+        updateConsoleVisibility(updated.diagnosticsEnabled);
+      }
+      if (changes[STORAGE_KEYS.DIAGNOSTICS]) {
         renderDiagnostics();
       }
     });
   }
-});
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', initOptionsPage);
+}

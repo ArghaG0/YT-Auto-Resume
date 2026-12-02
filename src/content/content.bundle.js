@@ -9,26 +9,24 @@
     NATIVE_BUTTON: "button",
     TITLE: "#dialog-header h2, .title, #title",
     CONTAINER_FALLBACK: "body",
-    // Ad Control Selectors
+    // Ad Blocking Player & Compatibility Selectors
     MOVIE_PLAYER: "#movie_player, .html5-video-player",
     AD_OVERLAY: ".ytp-ad-player-overlay, .ytp-ad-module",
     AD_TEXT: ".ytp-ad-text",
-    AD_PREVIEW: ".ytp-ad-preview-container",
-    SKIP_BUTTON_CONTAINER: ".ytp-ad-skip-button-container",
-    SKIP_BUTTONS: [
-      ".ytp-ad-skip-button-modern button",
-      ".ytp-ad-skip-button-modern",
-      ".ytp-skip-ad-button",
-      ".ytp-ad-skip-button-container button",
-      "button.ytp-ad-skip-button",
-      "button.ytp-ad-skip-button-text"
-    ]
+    ERROR_SCREEN: "#error-screen, ytd-player-error-message-renderer",
+    PLAYABILITY_ERROR: "yt-playability-error-supported-renderers",
+    ENFORCEMENT_BANNER: "ytd-enforcement-message-view-model"
+  };
+  var CSS_CLASSES = {
+    COSMETIC_ACTIVE: "yt-auto-resume-cosmetic-active"
   };
   var DEFAULT_SETTINGS = {
     enabled: false,
     autoResumeEnabled: true,
-    adControlEnabled: true,
-    autoClickSkip: true,
+    adBlockingEnabled: true,
+    cosmeticFilteringEnabled: true,
+    networkFilteringEnabled: true,
+    inStreamAdHandlingEnabled: false,
     youtubeEnabled: true,
     youtubeMusicEnabled: false,
     diagnosticsEnabled: false
@@ -69,17 +67,18 @@
     RETRY_ATTEMPTED: "retry_attempted",
     RETRY_EXHAUSTED: "retry_exhausted",
     ACTION_EXECUTION_ERROR: "action_execution_error",
-    // Ad Control Lifecycle & Detection
+    // Ad Blocking Lifecycle & Compatibility
     AD_DETECTED: "ad_detected",
     AD_ENDED: "ad_ended",
-    AD_SKIP_COUNTDOWN_ACTIVE: "ad_skip_countdown_active",
-    AD_SKIP_BUTTON_FOUND: "ad_skip_button_found",
-    AD_SKIP_BUTTON_NOT_READY: "ad_skip_button_not_ready",
-    AD_SKIP_CLICKED: "ad_skip_clicked",
-    AD_SKIP_VERIFIED: "ad_skip_verified",
-    AD_SKIP_VERIFY_FAILED: "ad_skip_verify_failed",
     AD_AMBIGUOUS_STATE_IGNORED: "ad_ambiguous_state_ignored",
-    AD_DEDUPLICATION_THROTTLED: "ad_deduplication_throttled"
+    COSMETIC_FILTERING_TOGGLED: "cosmetic_filtering_toggled",
+    AD_COMPATIBILITY_WARNING_DETECTED: "ad_compatibility_warning_detected",
+    AD_CIRCUIT_BREAKER_TRIGGERED: "ad_circuit_breaker_triggered",
+    AD_COMPATIBILITY_RECOVERED: "ad_compatibility_recovered",
+    NETWORK_RULESET_SYNCED: "network_ruleset_synced",
+    IN_STREAM_AD_HANDLED: "in_stream_ad_handled",
+    IN_STREAM_AD_RESTORED: "in_stream_ad_restored",
+    IN_STREAM_AD_ERROR: "in_stream_ad_error"
   };
   var LIMITS = {
     MAX_DIAGNOSTICS_ENTRIES: 50,
@@ -90,15 +89,15 @@
     MAX_RETRIES: 3,
     RETRY_DELAY_MS: 1e3,
     SHADOW_MAX_DEPTH: 4,
-    // Ad Control Limits
-    AD_DEBOUNCE_MS: 100,
-    AD_VERIFICATION_INITIAL_DELAY_MS: 500,
-    AD_VERIFICATION_MAX_TIMEOUT_MS: 1500,
-    AD_MAX_SKIP_RETRIES: 1
+    COMPATIBILITY_MAX_TRIPS: 3,
+    IN_STREAM_MIN_PLAYBACK_RATE: 0.0625,
+    IN_STREAM_MAX_PLAYBACK_RATE: 16,
+    IN_STREAM_TARGET_PLAYBACK_RATE: 16
   };
 
   // src/common/storage.js
   var settingsCache = null;
+  var settingsWriteQueue = Promise.resolve();
   function getCachedSettings() {
     return settingsCache ? { ...settingsCache } : null;
   }
@@ -114,6 +113,20 @@
     }
     return Boolean(chrome.storage);
   }
+  function normalizeSettings(raw) {
+    const adBlocking = typeof raw.adBlockingEnabled === "boolean" ? raw.adBlockingEnabled : typeof raw.adControlEnabled === "boolean" ? raw.adControlEnabled : DEFAULT_SETTINGS.adBlockingEnabled;
+    return {
+      enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_SETTINGS.enabled,
+      autoResumeEnabled: typeof raw.autoResumeEnabled === "boolean" ? raw.autoResumeEnabled : DEFAULT_SETTINGS.autoResumeEnabled,
+      adBlockingEnabled: adBlocking,
+      cosmeticFilteringEnabled: typeof raw.cosmeticFilteringEnabled === "boolean" ? raw.cosmeticFilteringEnabled : DEFAULT_SETTINGS.cosmeticFilteringEnabled,
+      networkFilteringEnabled: typeof raw.networkFilteringEnabled === "boolean" ? raw.networkFilteringEnabled : DEFAULT_SETTINGS.networkFilteringEnabled,
+      inStreamAdHandlingEnabled: typeof raw.inStreamAdHandlingEnabled === "boolean" ? raw.inStreamAdHandlingEnabled : DEFAULT_SETTINGS.inStreamAdHandlingEnabled,
+      youtubeEnabled: typeof raw.youtubeEnabled === "boolean" ? raw.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
+      youtubeMusicEnabled: typeof raw.youtubeMusicEnabled === "boolean" ? raw.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
+      diagnosticsEnabled: typeof raw.diagnosticsEnabled === "boolean" ? raw.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled
+    };
+  }
   async function getSettings() {
     try {
       if (!isExtensionContextValid() || !chrome.storage?.local) {
@@ -125,15 +138,7 @@
         settingsCache = { ...DEFAULT_SETTINGS };
         return { ...DEFAULT_SETTINGS };
       }
-      const resolved = {
-        enabled: typeof stored.enabled === "boolean" ? stored.enabled : DEFAULT_SETTINGS.enabled,
-        autoResumeEnabled: typeof stored.autoResumeEnabled === "boolean" ? stored.autoResumeEnabled : DEFAULT_SETTINGS.autoResumeEnabled,
-        adControlEnabled: typeof stored.adControlEnabled === "boolean" ? stored.adControlEnabled : DEFAULT_SETTINGS.adControlEnabled,
-        autoClickSkip: typeof stored.autoClickSkip === "boolean" ? stored.autoClickSkip : DEFAULT_SETTINGS.autoClickSkip,
-        youtubeEnabled: typeof stored.youtubeEnabled === "boolean" ? stored.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
-        youtubeMusicEnabled: typeof stored.youtubeMusicEnabled === "boolean" ? stored.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
-        diagnosticsEnabled: typeof stored.diagnosticsEnabled === "boolean" ? stored.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled
-      };
+      const resolved = normalizeSettings(stored);
       settingsCache = { ...resolved };
       return resolved;
     } catch (err) {
@@ -152,15 +157,7 @@
     const listener = (changes, areaName) => {
       if (areaName === "local" && changes[STORAGE_KEYS.SETTINGS]) {
         const newValue = changes[STORAGE_KEYS.SETTINGS].newValue || DEFAULT_SETTINGS;
-        const updated = {
-          enabled: typeof newValue.enabled === "boolean" ? newValue.enabled : DEFAULT_SETTINGS.enabled,
-          autoResumeEnabled: typeof newValue.autoResumeEnabled === "boolean" ? newValue.autoResumeEnabled : DEFAULT_SETTINGS.autoResumeEnabled,
-          adControlEnabled: typeof newValue.adControlEnabled === "boolean" ? newValue.adControlEnabled : DEFAULT_SETTINGS.adControlEnabled,
-          autoClickSkip: typeof newValue.autoClickSkip === "boolean" ? newValue.autoClickSkip : DEFAULT_SETTINGS.autoClickSkip,
-          youtubeEnabled: typeof newValue.youtubeEnabled === "boolean" ? newValue.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
-          youtubeMusicEnabled: typeof newValue.youtubeMusicEnabled === "boolean" ? newValue.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
-          diagnosticsEnabled: typeof newValue.diagnosticsEnabled === "boolean" ? newValue.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled
-        };
+        const updated = normalizeSettings(newValue);
         settingsCache = { ...updated };
         callback(updated);
       }
@@ -186,8 +183,17 @@
     if (feature === "autoResume") {
       return Boolean(settings.autoResumeEnabled);
     }
-    if (feature === "adControl") {
-      return Boolean(settings.adControlEnabled && settings.autoClickSkip);
+    if (feature === "adBlocking") {
+      return Boolean(settings.adBlockingEnabled);
+    }
+    if (feature === "cosmeticFiltering") {
+      return Boolean(settings.adBlockingEnabled && settings.cosmeticFilteringEnabled);
+    }
+    if (feature === "networkFiltering") {
+      return Boolean(settings.adBlockingEnabled && settings.networkFilteringEnabled);
+    }
+    if (feature === "inStreamAdHandling") {
+      return Boolean(settings.adBlockingEnabled && settings.inStreamAdHandlingEnabled);
     }
     return false;
   }
@@ -224,6 +230,88 @@
       }
     });
     return logQueue;
+  }
+
+  // src/common/visibility.js
+  function checkVisualVisibility(element) {
+    if (!element || !element.isConnected) {
+      return { isVisible: false, reason: "not_connected" };
+    }
+    let current = element;
+    while (current && current.nodeType === 1) {
+      if (current.style) {
+        if (current.style.display === "none") {
+          return {
+            isVisible: false,
+            reason: current === element ? "inline_display_none" : "ancestor_inline_display_none",
+            details: { target: current.tagName?.toLowerCase() }
+          };
+        }
+        if (current.style.visibility === "hidden" || current.style.visibility === "collapse") {
+          return {
+            isVisible: false,
+            reason: current === element ? "inline_visibility_hidden" : "ancestor_inline_visibility_hidden",
+            details: { target: current.tagName?.toLowerCase() }
+          };
+        }
+      }
+      current = current.parentElement;
+    }
+    if (typeof window !== "undefined" && window.getComputedStyle) {
+      const computed = window.getComputedStyle(element);
+      if (computed.display === "none") {
+        return { isVisible: false, reason: "computed_display_none" };
+      }
+      if (computed.visibility === "hidden" || computed.visibility === "collapse") {
+        return { isVisible: false, reason: "computed_visibility_hidden" };
+      }
+      const opacity = parseFloat(computed.opacity);
+      if (!Number.isNaN(opacity) && opacity === 0) {
+        return { isVisible: false, reason: "opacity_zero" };
+      }
+      let ancestor = element.parentElement;
+      while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+        const ancestorComputed = window.getComputedStyle(ancestor);
+        if (ancestorComputed.display === "none") {
+          return {
+            isVisible: false,
+            reason: "ancestor_computed_display_none",
+            details: { ancestor: ancestor.tagName?.toLowerCase() }
+          };
+        }
+        if (ancestorComputed.visibility === "hidden" || ancestorComputed.visibility === "collapse") {
+          return {
+            isVisible: false,
+            reason: "ancestor_computed_visibility_hidden",
+            details: { ancestor: ancestor.tagName?.toLowerCase() }
+          };
+        }
+        const ancestorOpacity = parseFloat(ancestorComputed.opacity);
+        if (!Number.isNaN(ancestorOpacity) && ancestorOpacity === 0) {
+          return {
+            isVisible: false,
+            reason: "ancestor_opacity_zero",
+            details: { ancestor: ancestor.tagName?.toLowerCase() }
+          };
+        }
+        ancestor = ancestor.parentElement;
+      }
+    }
+    if (typeof element.getBoundingClientRect === "function") {
+      const rect = element.getBoundingClientRect();
+      const hasLayoutEngine = typeof document !== "undefined" && (document.body && (document.body.getBoundingClientRect?.().width > 0 || document.body.clientWidth > 0) || document.documentElement && (document.documentElement.getBoundingClientRect?.().width > 0 || document.documentElement.clientWidth > 0));
+      if (hasLayoutEngine && rect.width === 0 && rect.height === 0) {
+        return {
+          isVisible: false,
+          reason: "zero_bounding_rect",
+          details: { width: rect.width, height: rect.height }
+        };
+      }
+    }
+    return { isVisible: true };
+  }
+  function isElementVisible(element) {
+    return checkVisualVisibility(element).isVisible;
   }
 
   // src/content/auto-resume/detector.js
@@ -337,86 +425,6 @@
     "\uC77C\uC2DC\uC911\uC9C0",
     "\uC774\uC5B4\uC11C \uC2DC\uCCAD"
   ];
-  function checkVisualVisibility(element) {
-    if (!element || !element.isConnected) {
-      return { isVisible: false, reason: "not_connected" };
-    }
-    let current = element;
-    while (current && current.nodeType === 1) {
-      if (current.style) {
-        if (current.style.display === "none") {
-          return {
-            isVisible: false,
-            reason: current === element ? "inline_display_none" : "ancestor_inline_display_none",
-            details: { target: current.tagName?.toLowerCase() }
-          };
-        }
-        if (current.style.visibility === "hidden" || current.style.visibility === "collapse") {
-          return {
-            isVisible: false,
-            reason: current === element ? "inline_visibility_hidden" : "ancestor_inline_visibility_hidden",
-            details: { target: current.tagName?.toLowerCase() }
-          };
-        }
-      }
-      current = current.parentElement;
-    }
-    if (typeof window !== "undefined" && window.getComputedStyle) {
-      const computed = window.getComputedStyle(element);
-      if (computed.display === "none") {
-        return { isVisible: false, reason: "computed_display_none" };
-      }
-      if (computed.visibility === "hidden" || computed.visibility === "collapse") {
-        return { isVisible: false, reason: "computed_visibility_hidden" };
-      }
-      const opacity = parseFloat(computed.opacity);
-      if (!Number.isNaN(opacity) && opacity === 0) {
-        return { isVisible: false, reason: "opacity_zero" };
-      }
-      let ancestor = element.parentElement;
-      while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
-        const ancestorComputed = window.getComputedStyle(ancestor);
-        if (ancestorComputed.display === "none") {
-          return {
-            isVisible: false,
-            reason: "ancestor_computed_display_none",
-            details: { ancestor: ancestor.tagName?.toLowerCase() }
-          };
-        }
-        if (ancestorComputed.visibility === "hidden" || ancestorComputed.visibility === "collapse") {
-          return {
-            isVisible: false,
-            reason: "ancestor_computed_visibility_hidden",
-            details: { ancestor: ancestor.tagName?.toLowerCase() }
-          };
-        }
-        const ancestorOpacity = parseFloat(ancestorComputed.opacity);
-        if (!Number.isNaN(ancestorOpacity) && ancestorOpacity === 0) {
-          return {
-            isVisible: false,
-            reason: "ancestor_opacity_zero",
-            details: { ancestor: ancestor.tagName?.toLowerCase() }
-          };
-        }
-        ancestor = ancestor.parentElement;
-      }
-    }
-    if (typeof element.getBoundingClientRect === "function") {
-      const rect = element.getBoundingClientRect();
-      const hasLayoutEngine = typeof document !== "undefined" && (document.body && (document.body.getBoundingClientRect?.().width > 0 || document.body.clientWidth > 0) || document.documentElement && (document.documentElement.getBoundingClientRect?.().width > 0 || document.documentElement.clientWidth > 0));
-      if (hasLayoutEngine && rect.width === 0 && rect.height === 0) {
-        return {
-          isVisible: false,
-          reason: "zero_bounding_rect",
-          details: { width: rect.width, height: rect.height }
-        };
-      }
-    }
-    return { isVisible: true };
-  }
-  function isElementVisible(element) {
-    return checkVisualVisibility(element).isVisible;
-  }
   function detectInactivityPrompt(container) {
     if (!container) {
       return { status: "not_found" };
@@ -714,17 +722,6 @@
   };
 
   // src/content/ad-blocker/ad-detector.js
-  var NON_AD_SELECTORS = [
-    ".ytp-next-button",
-    ".ytp-prev-button",
-    ".ytp-play-button",
-    ".ytp-ce-element",
-    ".ytp-chapter-container",
-    "ytd-subscribe-button-renderer",
-    "#subscribe-button",
-    ".ytp-subtitles-button",
-    ".ytp-settings-button"
-  ];
   function deriveAdUnitId(playerElement, overlayElement) {
     if (!playerElement) return "ad-unknown";
     const textContainer = overlayElement?.querySelector?.(SELECTORS.AD_TEXT) || playerElement.querySelector(SELECTORS.AD_TEXT);
@@ -782,345 +779,335 @@
       }
     };
   }
-  function findSkipButton(playerOrOverlay) {
-    if (!playerOrOverlay) {
-      return { button: null, isReady: false, countdownActive: false, reason: "no_container" };
+
+  // src/content/ad-blocker/cosmetic-controller.js
+  async function syncCosmeticFiltering(settings, domain) {
+    if (typeof document === "undefined" || !document.documentElement) {
+      return false;
     }
-    const preview = playerOrOverlay.querySelector(SELECTORS.AD_PREVIEW);
-    if (preview && checkVisualVisibility(preview).isVisible) {
-      const text = preview.textContent || "";
-      const match = text.match(/(\d+)/);
-      const secondsRemaining = match ? parseInt(match[1], 10) : void 0;
-      if (secondsRemaining && secondsRemaining > 0) {
-        return {
-          button: null,
-          isReady: false,
-          countdownActive: true,
-          secondsRemaining,
-          reason: "countdown_active",
-          details: { text }
-        };
-      }
+    const shouldEnable = isFeatureEffective(settings, "cosmeticFiltering", domain);
+    const root = document.documentElement;
+    const wasEnabled = root.classList.contains(CSS_CLASSES.COSMETIC_ACTIVE);
+    if (shouldEnable && !wasEnabled) {
+      root.classList.add(CSS_CLASSES.COSMETIC_ACTIVE);
+      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.COSMETIC_FILTERING_TOGGLED, { active: true });
+    } else if (!shouldEnable && wasEnabled) {
+      root.classList.remove(CSS_CLASSES.COSMETIC_ACTIVE);
+      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.COSMETIC_FILTERING_TOGGLED, { active: false });
     }
-    for (const selector of SELECTORS.SKIP_BUTTONS) {
-      const candidates = playerOrOverlay.querySelectorAll(selector);
-      for (const candidate of candidates) {
-        const isNonAd = NON_AD_SELECTORS.some((nonAdSel) => candidate.matches(nonAdSel) || candidate.closest(nonAdSel));
-        if (isNonAd) continue;
-        const isDisabledAttr = candidate.disabled === true || candidate.getAttribute("disabled") !== null || candidate.getAttribute("aria-disabled") === "true";
-        if (isDisabledAttr) {
-          continue;
-        }
-        const visibility = checkVisualVisibility(candidate);
-        if (!visibility.isVisible) {
-          continue;
-        }
-        if (typeof candidate.getBoundingClientRect === "function") {
-          const rect = candidate.getBoundingClientRect();
-          if (rect.width === 0 && rect.height === 0 && candidate.clientWidth > 0) {
-            continue;
-          }
-        }
-        const text = (candidate.textContent || "").trim().toLowerCase();
-        const ariaLabel = (candidate.getAttribute("aria-label") || "").trim().toLowerCase();
-        const className = (candidate.className || "").toString().toLowerCase();
-        const hasSkipSemantic = className.includes("skip") || text.includes("skip") || ariaLabel.includes("skip") || text.includes("passer") || text.includes("\xFCberspringen") || text.includes("saltar") || text.includes("pular");
-        const isKnownModernSkip = className.includes("ytp-ad-skip-button") || candidate.closest(".ytp-ad-skip-button-modern") !== null || candidate.closest(SELECTORS.SKIP_BUTTON_CONTAINER) !== null;
-        if (hasSkipSemantic || isKnownModernSkip) {
-          return {
-            button: candidate,
-            isReady: true,
-            countdownActive: false,
-            details: { selector, className }
-          };
-        }
-      }
+    return shouldEnable;
+  }
+  function cleanupCosmeticFiltering() {
+    if (typeof document === "undefined" || !document.documentElement) {
+      return;
     }
-    return { button: null, isReady: false, countdownActive: false, reason: "button_not_found" };
+    document.documentElement.classList.remove(CSS_CLASSES.COSMETIC_ACTIVE);
   }
 
-  // src/content/ad-blocker/ad-state-machine.js
-  var AD_STATES = {
-    IDLE: "IDLE",
-    AD_DETECTED: "AD_DETECTED",
-    WAITING_FOR_SKIP: "WAITING_FOR_SKIP",
-    SKIP_READY: "SKIP_READY",
-    SKIP_ATTEMPTED: "SKIP_ATTEMPTED",
-    AD_ENDED: "AD_ENDED"
-  };
-  var VALID_TRANSITIONS = {
-    [AD_STATES.IDLE]: [AD_STATES.AD_DETECTED, AD_STATES.IDLE],
-    [AD_STATES.AD_DETECTED]: [
-      AD_STATES.WAITING_FOR_SKIP,
-      AD_STATES.SKIP_READY,
-      AD_STATES.AD_ENDED,
-      AD_STATES.IDLE
-    ],
-    [AD_STATES.WAITING_FOR_SKIP]: [
-      AD_STATES.SKIP_READY,
-      AD_STATES.AD_DETECTED,
-      // Ad pod transition (e.g. Ad 1 of 2 -> Ad 2 of 2)
-      AD_STATES.AD_ENDED,
-      AD_STATES.IDLE
-    ],
-    [AD_STATES.SKIP_READY]: [
-      AD_STATES.SKIP_ATTEMPTED,
-      AD_STATES.AD_ENDED,
-      AD_STATES.IDLE
-    ],
-    [AD_STATES.SKIP_ATTEMPTED]: [
-      AD_STATES.AD_ENDED,
-      AD_STATES.AD_DETECTED,
-      // Next ad in pod begins
-      AD_STATES.WAITING_FOR_SKIP,
-      // Retry on transition failure
-      AD_STATES.IDLE
-    ],
-    [AD_STATES.AD_ENDED]: [
-      AD_STATES.IDLE,
-      AD_STATES.AD_DETECTED
-      // Immediate subsequent ad sequence
-    ]
-  };
-  var AdLifecycleStateMachine = class {
-    constructor() {
-      this.state = AD_STATES.IDLE;
-      this.context = {};
-      this.listeners = /* @__PURE__ */ new Set();
+  // src/content/ad-blocker/compatibility-manager.js
+  function isCompatibilityElementActive(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") {
+      return false;
     }
+    return checkVisualVisibility(el).isVisible;
+  }
+  function detectCompatibilityIssue(root = typeof document !== "undefined" ? document : null) {
+    if (!root || typeof root.querySelector !== "function") {
+      return { detected: false };
+    }
+    const enforcementEl = root.querySelector(SELECTORS.ENFORCEMENT_BANNER);
+    if (isCompatibilityElementActive(enforcementEl)) {
+      return {
+        detected: true,
+        type: "enforcement_warning",
+        selector: SELECTORS.ENFORCEMENT_BANNER
+      };
+    }
+    const playabilityEl = root.querySelector(SELECTORS.PLAYABILITY_ERROR);
+    if (isCompatibilityElementActive(playabilityEl)) {
+      return {
+        detected: true,
+        type: "playability_error",
+        selector: SELECTORS.PLAYABILITY_ERROR
+      };
+    }
+    const errorScreenEl = root.querySelector(SELECTORS.ERROR_SCREEN);
+    if (isCompatibilityElementActive(errorScreenEl)) {
+      return {
+        detected: true,
+        type: "player_error_screen",
+        selector: SELECTORS.ERROR_SCREEN
+      };
+    }
+    return { detected: false };
+  }
+  var CompatibilityManager = class {
     /**
-     * Returns the current state of the FSM.
-     * @returns {keyof typeof AD_STATES}
+     * @param {object} [options]
+     * @param {number} [options.maxTrips=LIMITS.COMPATIBILITY_MAX_TRIPS]
+     * @param {(issue: { type: string, selector: string, tripCount: number, stickyDisabled: boolean }) => void} [options.onTrip]
      */
-    getState() {
-      return this.state;
+    constructor({ maxTrips = LIMITS.COMPATIBILITY_MAX_TRIPS, onTrip } = {}) {
+      this.maxTrips = maxTrips;
+      this.onTrip = typeof onTrip === "function" ? onTrip : null;
+      this.circuitTripped = false;
+      this.stickyDisabled = false;
+      this.tripCount = 0;
+      this.lastIssue = null;
+      this.errorObserver = null;
+      this.observedErrorNode = null;
     }
     /**
-     * Returns current context data associated with the active state.
-     * @returns {Record<string, any>}
-     */
-    getContext() {
-      return { ...this.context };
-    }
-    /**
-     * Checks whether transitioning to targetState is valid from the current state.
-     * Any state can transition to IDLE (e.g., reset or navigation).
-     * @param {keyof typeof AD_STATES} targetState
+     * Indicates whether Ad Blocking interventions are currently allowed.
+     * Note: Does NOT gate the independent Auto Resume subsystem.
      * @returns {boolean}
      */
-    canTransition(targetState) {
-      if (targetState === AD_STATES.IDLE) return true;
-      const allowed = VALID_TRANSITIONS[this.state] || [];
-      return allowed.includes(targetState);
+    isFilteringAllowed() {
+      return !this.circuitTripped && !this.stickyDisabled;
     }
     /**
-     * Executes a state transition if valid.
-     * @param {keyof typeof AD_STATES} targetState
-     * @param {Record<string, any>} [context={}]
-     * @returns {boolean} Whether transition was accepted
+     * Attaches an attribute-only observer directly on #error-screen (zero subtree watching).
+     * @param {Document|Element} [root=document]
      */
-    transition(targetState, context = {}) {
-      if (!this.canTransition(targetState)) {
-        return false;
+    attachScopedErrorObserver(root = typeof document !== "undefined" ? document : null) {
+      if (!root || typeof root.querySelector !== "function" || typeof MutationObserver === "undefined") {
+        return;
       }
-      const previousState = this.state;
-      this.state = targetState;
-      this.context = { ...context };
-      for (const listener of this.listeners) {
+      const errorNode = root.querySelector(SELECTORS.ERROR_SCREEN);
+      if (!errorNode || !errorNode.isConnected) {
+        return;
+      }
+      if (this.observedErrorNode === errorNode && this.errorObserver) {
+        return;
+      }
+      if (this.errorObserver) {
+        this.errorObserver.disconnect();
+      }
+      this.observedErrorNode = errorNode;
+      this.errorObserver = new MutationObserver(() => {
+        this.evaluate(root);
+      });
+      this.errorObserver.observe(errorNode, {
+        attributes: true,
+        attributeFilter: ["hidden", "style", "class", "aria-hidden"]
+      });
+    }
+    /**
+     * Evaluates current compatibility state and trips the fail-closed circuit breaker if needed.
+     * Guards against duplicate triggers and infinite recovery loops.
+     * @param {Document|Element} [root=document]
+     * @returns {Promise<{ tripped: boolean, issue?: object }>}
+     */
+    async evaluate(root = typeof document !== "undefined" ? document : null) {
+      if (this.circuitTripped || this.stickyDisabled) {
+        return { tripped: true, issue: this.lastIssue || void 0 };
+      }
+      const issue = detectCompatibilityIssue(root);
+      if (!issue.detected) {
+        return { tripped: false };
+      }
+      this.circuitTripped = true;
+      this.tripCount += 1;
+      if (this.tripCount >= this.maxTrips) {
+        this.stickyDisabled = true;
+      }
+      const payload = {
+        type: issue.type,
+        selector: issue.selector,
+        tripCount: this.tripCount,
+        stickyDisabled: this.stickyDisabled
+      };
+      this.lastIssue = payload;
+      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_COMPATIBILITY_WARNING_DETECTED, payload);
+      if (this.onTrip) {
         try {
-          listener(previousState, targetState, this.context);
+          await this.onTrip(payload);
         } catch (err) {
-          console.error("[YouTube Auto Resume] Ad state listener error:", err);
+          console.error("[YouTube Auto Resume] Compatibility rollback error:", err);
         }
       }
-      return true;
+      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_CIRCUIT_BREAKER_TRIGGERED, {
+        reason: issue.type,
+        tripCount: this.tripCount,
+        stickyDisabled: this.stickyDisabled
+      });
+      return { tripped: true, issue: payload };
     }
     /**
-     * Resets the state machine back to IDLE.
-     * @param {Record<string, any>} [context={}]
+     * Evaluates safe recovery across SPA navigation.
+     * Refuses automatic re-enabling once `stickyDisabled` is reached to prevent loops.
+     * @param {Document|Element} [root=document]
+     * @returns {Promise<boolean>} True if recovered to normal filtering state
      */
-    reset(context = {}) {
-      this.transition(AD_STATES.IDLE, context);
-      this.context = {};
+    async handleNavigation(root = typeof document !== "undefined" ? document : null) {
+      if (this.stickyDisabled) {
+        this.circuitTripped = true;
+        return false;
+      }
+      const issue = detectCompatibilityIssue(root);
+      if (issue.detected) {
+        await this.evaluate(root);
+        return false;
+      }
+      if (this.circuitTripped) {
+        this.circuitTripped = false;
+        this.lastIssue = null;
+        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_COMPATIBILITY_RECOVERED, {
+          tripCount: this.tripCount
+        });
+        return true;
+      }
+      return false;
     }
     /**
-     * Registers a callback invoked whenever a state transition occurs.
-     * @param {(fromState: string, toState: string, context: Record<string, any>) => void} listener
-     * @returns {() => void} Unsubscribe function
+     * Resets transient and sticky locks (e.g., on explicit user setting re-enable or destroy).
      */
-    onTransition(listener) {
-      this.listeners.add(listener);
-      return () => {
-        this.listeners.delete(listener);
+    reset() {
+      this.circuitTripped = false;
+      this.stickyDisabled = false;
+      this.tripCount = 0;
+      this.lastIssue = null;
+    }
+    /**
+     * Disconnects scoped observers and clears state.
+     */
+    destroy() {
+      if (this.errorObserver) {
+        this.errorObserver.disconnect();
+        this.errorObserver = null;
+      }
+      this.observedErrorNode = null;
+      this.reset();
+    }
+  };
+
+  // src/content/ad-blocker/in-stream-handler.js
+  function clampPlaybackRate(rate) {
+    if (typeof rate !== "number" || !Number.isFinite(rate)) {
+      return 1;
+    }
+    return Math.min(Math.max(rate, LIMITS.IN_STREAM_MIN_PLAYBACK_RATE), LIMITS.IN_STREAM_MAX_PLAYBACK_RATE);
+  }
+  function setPlaybackRateSafe(video, desiredRate, fallbackRates = []) {
+    if (!video || typeof video.playbackRate !== "number") {
+      return { applied: false, rate: null, error: "invalid_video_element" };
+    }
+    const target = clampPlaybackRate(desiredRate);
+    const candidates = [target, ...fallbackRates.map((r) => clampPlaybackRate(r))].filter((rate, idx, arr) => arr.indexOf(rate) === idx);
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        video.playbackRate = candidate;
+        return { applied: true, rate: video.playbackRate };
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return { applied: false, rate: null, error: lastError || "playback_rate_rejected" };
+  }
+  var InStreamAdHandler = class {
+    /**
+     * @param {object} [options]
+     * @param {number} [options.targetPlaybackRate=LIMITS.IN_STREAM_TARGET_PLAYBACK_RATE]
+     */
+    constructor({ targetPlaybackRate = LIMITS.IN_STREAM_TARGET_PLAYBACK_RATE } = {}) {
+      this.targetPlaybackRate = clampPlaybackRate(targetPlaybackRate);
+      this.snapshot = null;
+    }
+    /**
+     * Whether an in-stream ad state snapshot is currently active.
+     * @returns {boolean}
+     */
+    isActive() {
+      return Boolean(this.snapshot);
+    }
+    /**
+     * Applies muted + accelerated playback during an active verified ad segment while preserving
+     * the user's pre-ad mute and playbackRate settings across multi-ad pods.
+     * @param {Element|null} playerElement
+     * @param {{ state?: string, adUnitId?: string }} [detection]
+     * @returns {{ applied: boolean, changed: boolean, muted?: boolean, playbackRate?: number, reason?: string, error?: string }}
+     */
+    apply(playerElement, detection) {
+      if (detection?.state !== "ad_playing" || !playerElement || typeof playerElement.querySelector !== "function") {
+        return { applied: false, changed: false, reason: "inactive_or_invalid_state" };
+      }
+      const video = playerElement.querySelector("video");
+      if (!video) {
+        return { applied: false, changed: false, reason: "video_not_found" };
+      }
+      if (this.snapshot && this.snapshot.video !== video) {
+        this.restore();
+      }
+      if (!this.snapshot) {
+        this.snapshot = {
+          video,
+          previousMuted: Boolean(video.muted),
+          previousPlaybackRate: clampPlaybackRate(video.playbackRate),
+          lastAppliedRate: null,
+          adUnitId: detection.adUnitId || null
+        };
+      } else if (detection.adUnitId) {
+        this.snapshot.adUnitId = detection.adUnitId;
+      }
+      let muteChanged = false;
+      try {
+        if (!video.muted) {
+          video.muted = true;
+          muteChanged = true;
+        }
+      } catch {
+      }
+      const expectedRate = this.snapshot.lastAppliedRate ?? this.targetPlaybackRate;
+      let rateChanged = false;
+      let rateError = null;
+      if (video.playbackRate !== expectedRate) {
+        const fallbacks = [8, 4].filter((r) => r < this.targetPlaybackRate);
+        const rateOutcome = setPlaybackRateSafe(video, this.targetPlaybackRate, fallbacks);
+        if (rateOutcome.applied) {
+          this.snapshot.lastAppliedRate = rateOutcome.rate;
+          rateChanged = true;
+        } else {
+          rateError = rateOutcome.error || "playback_rate_failed";
+        }
+      }
+      return {
+        applied: true,
+        changed: muteChanged || rateChanged,
+        muted: Boolean(video.muted),
+        playbackRate: video.playbackRate,
+        ...rateError ? { error: rateError } : {}
+      };
+    }
+    /**
+     * Restores the user's pre-ad mute and playbackRate state cleanly.
+     * @returns {{ restored: boolean, previousMuted?: boolean, previousPlaybackRate?: number, rateRestored?: boolean, error?: string }}
+     */
+    restore() {
+      if (!this.snapshot) {
+        return { restored: false };
+      }
+      const { video, previousMuted, previousPlaybackRate } = this.snapshot;
+      this.snapshot = null;
+      let muteError = null;
+      try {
+        if (video && video.muted !== previousMuted) {
+          video.muted = previousMuted;
+        }
+      } catch (err) {
+        muteError = err instanceof Error ? err.message : String(err);
+      }
+      const rateOutcome = setPlaybackRateSafe(video, previousPlaybackRate, [1]);
+      return {
+        restored: true,
+        previousMuted,
+        previousPlaybackRate,
+        rateRestored: rateOutcome.applied,
+        ...muteError || rateOutcome.error ? { error: muteError || rateOutcome.error } : {}
       };
     }
   };
-
-  // src/content/ad-blocker/ad-deduplicator.js
-  var AdUnitDeduplicator = class {
-    /**
-     * @param {number} [cooldownMs=LIMITS.COOLDOWN_MS]
-     */
-    constructor(cooldownMs = LIMITS.COOLDOWN_MS) {
-      this.cooldownMs = cooldownMs;
-      this.pendingUnits = /* @__PURE__ */ new Set();
-      this.handledUnits = /* @__PURE__ */ new Set();
-      this.lastClickTimestamp = 0;
-      this.currentActiveUnitId = null;
-    }
-    /**
-     * Sets the currently active ad unit in the player.
-     * @param {string|null} unitId
-     */
-    setActiveUnitId(unitId) {
-      this.currentActiveUnitId = unitId || null;
-    }
-    /**
-     * Returns the currently active ad unit ID.
-     * @returns {string|null}
-     */
-    getActiveUnitId() {
-      return this.currentActiveUnitId;
-    }
-    /**
-     * Evaluates whether an ad unit is eligible to be clicked.
-     * @param {string} adUnitId
-     * @returns {boolean}
-     */
-    canSkip(adUnitId) {
-      if (!adUnitId) return false;
-      if (this.pendingUnits.has(adUnitId)) {
-        return false;
-      }
-      if (this.handledUnits.has(adUnitId)) {
-        return false;
-      }
-      const now = Date.now();
-      if (now - this.lastClickTimestamp < this.cooldownMs) {
-        return false;
-      }
-      return true;
-    }
-    /**
-     * Marks an ad unit as pending outcome verification.
-     * @param {string} adUnitId
-     */
-    markPending(adUnitId) {
-      if (!adUnitId) return;
-      this.pendingUnits.add(adUnitId);
-      this.lastClickTimestamp = Date.now();
-    }
-    /**
-     * Checks whether an ad unit is currently pending outcome verification.
-     * @param {string} adUnitId
-     * @returns {boolean}
-     */
-    isPending(adUnitId) {
-      if (!adUnitId) return false;
-      return this.pendingUnits.has(adUnitId);
-    }
-    /**
-     * Marks an ad unit as successfully skipped.
-     * @param {string} adUnitId
-     */
-    markSuccess(adUnitId) {
-      if (!adUnitId) return;
-      this.pendingUnits.delete(adUnitId);
-      this.handledUnits.add(adUnitId);
-    }
-    /**
-     * Checks whether an ad unit has already been successfully skipped.
-     * @param {string} adUnitId
-     * @returns {boolean}
-     */
-    isHandled(adUnitId) {
-      if (!adUnitId) return false;
-      return this.handledUnits.has(adUnitId);
-    }
-    /**
-     * Releases verification lock for an ad unit, allowing a retry.
-     * @param {string} adUnitId
-     */
-    unmark(adUnitId) {
-      if (!adUnitId) return;
-      this.pendingUnits.delete(adUnitId);
-      this.handledUnits.delete(adUnitId);
-    }
-    /**
-     * Checks if cooldown period is active.
-     * @returns {boolean}
-     */
-    isCooldownActive() {
-      return Date.now() - this.lastClickTimestamp < this.cooldownMs;
-    }
-    /**
-     * Resets all tracking state (e.g. on navigation or when normal playback resumes).
-     */
-    reset() {
-      this.pendingUnits.clear();
-      this.handledUnits.clear();
-      this.lastClickTimestamp = 0;
-      this.currentActiveUnitId = null;
-    }
-  };
-
-  // src/content/ad-blocker/ad-actions.js
-  function executeSkipAction(buttonElement, adUnitId, playerElement) {
-    if (!buttonElement) {
-      return { success: false, reason: "button_null" };
-    }
-    if (!buttonElement.isConnected) {
-      return { success: false, reason: "button_not_connected" };
-    }
-    if (playerElement && !playerElement.contains(buttonElement)) {
-      return { success: false, reason: "button_not_in_player" };
-    }
-    if (buttonElement.disabled === true || buttonElement.getAttribute("disabled") !== null || buttonElement.getAttribute("aria-disabled") === "true") {
-      return { success: false, reason: "button_disabled" };
-    }
-    const visibility = checkVisualVisibility(buttonElement);
-    if (!visibility.isVisible) {
-      return { success: false, reason: `button_not_visible:${visibility.reason}` };
-    }
-    try {
-      buttonElement.click();
-      return { success: true };
-    } catch (err) {
-      return { success: false, reason: err instanceof Error ? err.message : String(err) };
-    }
-  }
-  function verifySkipTransition(playerElement, originalAdUnitId, _initialDelayMs = LIMITS.AD_VERIFICATION_INITIAL_DELAY_MS, maxTimeoutMs = LIMITS.AD_VERIFICATION_MAX_TIMEOUT_MS) {
-    const startTime = Date.now();
-    return new Promise((resolve) => {
-      if (!playerElement || !playerElement.isConnected) {
-        resolve({ verified: true, durationMs: 0, reason: "player_detached" });
-        return;
-      }
-      const checkInterval = 200;
-      const intervalId = setInterval(() => {
-        const elapsed = Date.now() - startTime;
-        const hasAdClass = playerElement.classList.contains("ad-showing") || playerElement.classList.contains("ad-interrupting");
-        if (!hasAdClass) {
-          clearInterval(intervalId);
-          resolve({ verified: true, durationMs: elapsed, reason: "ad_class_cleared" });
-          return;
-        }
-        const currentUnitId = deriveAdUnitId(playerElement);
-        const isPodTransition = Boolean(
-          originalAdUnitId && currentUnitId && originalAdUnitId.startsWith("ad-pod-") && currentUnitId.startsWith("ad-pod-") && currentUnitId !== originalAdUnitId
-        );
-        if (isPodTransition) {
-          clearInterval(intervalId);
-          resolve({ verified: true, durationMs: elapsed, reason: "ad_pod_advanced" });
-          return;
-        }
-        if (elapsed >= maxTimeoutMs) {
-          clearInterval(intervalId);
-          resolve({ verified: false, durationMs: elapsed, reason: "timeout_exceeded" });
-        }
-      }, checkInterval);
-    });
-  }
 
   // src/content/content.js
   function getVideoDiagnostics() {
@@ -1161,14 +1148,36 @@
       this.visibilityListener = null;
       this.navFinishListener = null;
       this.navDataListener = null;
-      this.adFsm = new AdLifecycleStateMachine();
-      this.adDeduplicator = new AdUnitDeduplicator();
+      this.observedPlayer = null;
       this.playerObserver = null;
-      this.adModuleObserver = null;
       this.playerBootstrapObserver = null;
-      this.adDebounceTimer = null;
-      this.isAdProcessing = false;
       this.lastLoggedAdUnitId = null;
+      this.inStreamHandler = new InStreamAdHandler();
+      this.compatibilityManager = new CompatibilityManager({
+        onTrip: () => {
+          this.lastLoggedAdUnitId = null;
+          this.inStreamHandler.restore();
+          cleanupCosmeticFiltering();
+          this.notifyCompatibilityState(true);
+        }
+      });
+    }
+    /**
+     * Notifies background worker of compatibility circuit-breaker state changes so DNR
+     * rulesets pause/restore safely across the browser session.
+     * @param {boolean} tripped
+     */
+    notifyCompatibilityState(tripped) {
+      try {
+        if (isExtensionContextValid() && typeof chrome !== "undefined" && typeof chrome.runtime?.sendMessage === "function") {
+          const res = chrome.runtime.sendMessage({ type: "COMPATIBILITY_CIRCUIT_STATE", tripped });
+          if (res && typeof res.catch === "function") {
+            res.catch(() => {
+            });
+          }
+        }
+      } catch {
+      }
     }
     /**
      * Initializes settings, listeners, and starts DOM observation.
@@ -1179,6 +1188,9 @@
       this.isInitialized = true;
       this.settings = await getSettings();
       updateCachedSettings(this.settings);
+      this.compatibilityManager.attachScopedErrorObserver();
+      await this.compatibilityManager.evaluate();
+      await this.syncAdBlockingState();
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.CONTENT_SCRIPT_INITIALIZED, {
         version: "1.0.1",
         enabled: this.settings?.enabled
@@ -1190,24 +1202,28 @@
         }
         this.settings = newSettings;
         updateCachedSettings(newSettings);
+        if (!newSettings.enabled || !newSettings.adBlockingEnabled) {
+          this.compatibilityManager.reset();
+        }
+        await this.syncAdBlockingState();
+        await this.evaluateAdState();
         await logDiagnosticEvent(DIAGNOSTIC_EVENTS.SETTINGS_UPDATED, {
           enabled: newSettings.enabled,
           autoResumeEnabled: newSettings.autoResumeEnabled,
-          adControlEnabled: newSettings.adControlEnabled,
-          autoClickSkip: newSettings.autoClickSkip,
+          adBlockingEnabled: newSettings.adBlockingEnabled,
+          cosmeticFilteringEnabled: newSettings.cosmeticFilteringEnabled,
+          inStreamAdHandlingEnabled: newSettings.inStreamAdHandlingEnabled,
           youtubeEnabled: newSettings.youtubeEnabled
         });
         if (!this.settings.enabled) {
           this.deduplicator.reset();
-          this.adDeduplicator.reset();
-          this.adFsm.reset();
-          this.teardownTier2Observer();
+          this.lastLoggedAdUnitId = null;
         }
       });
       this.setupNavigationListeners();
       this.setupVisibilityTracking();
       this.startObservation();
-      this.startPlayerObservation();
+      await this.startPlayerObservation();
     }
     /**
      * Tracks tab occlusion state (minimized vs visible window).
@@ -1228,34 +1244,65 @@
       document.addEventListener("visibilitychange", this.visibilityListener);
     }
     /**
+     * Restores saved pre-ad playback state synchronously and logs diagnostics if changed.
+     * @param {string} reason
+     * @returns {Promise<boolean>}
+     */
+    restoreInStreamState(reason) {
+      const result = this.inStreamHandler.restore();
+      if (!result.restored) {
+        return Promise.resolve(false);
+      }
+      return logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_RESTORED, {
+        reason,
+        previousMuted: result.previousMuted,
+        previousPlaybackRate: result.previousPlaybackRate
+      }).then(() => true);
+    }
+    /**
+     * Synchronizes cosmetic and in-stream filtering with user settings and CompatibilityManager safety gate.
+     * @returns {Promise<boolean>}
+     */
+    async syncAdBlockingState() {
+      if (!this.compatibilityManager.isFilteringAllowed()) {
+        await this.restoreInStreamState("compatibility_blocked");
+        cleanupCosmeticFiltering();
+        return false;
+      }
+      if (!isFeatureEffective(this.settings, "inStreamAdHandling") && this.inStreamHandler.isActive()) {
+        await this.restoreInStreamState("feature_disabled");
+      }
+      return syncCosmeticFiltering(this.settings);
+    }
+    /**
+     * Handles YouTube SPA navigation resets and player observer recovery.
+     * @param {string} eventName
+     */
+    async handleSpaNavigation(eventName) {
+      if (!isExtensionContextValid()) {
+        this.destroy();
+        return;
+      }
+      this.deduplicator.reset();
+      this.lastLoggedAdUnitId = null;
+      const restorePromise = this.restoreInStreamState(`navigation:${eventName}`);
+      this.checkPlayerHealth();
+      this.compatibilityManager.attachScopedErrorObserver();
+      await restorePromise;
+      const recovered = await this.compatibilityManager.handleNavigation();
+      if (recovered) {
+        this.notifyCompatibilityState(false);
+      }
+      await this.syncAdBlockingState();
+      logDiagnosticEvent(DIAGNOSTIC_EVENTS.NAVIGATION_RESET, { event: eventName });
+    }
+    /**
      * Listens to YouTube's SPA navigation events to reset cooldown state.
      */
     setupNavigationListeners() {
       if (typeof window === "undefined") return;
-      this.navFinishListener = () => {
-        if (!isExtensionContextValid()) {
-          this.destroy();
-          return;
-        }
-        this.deduplicator.reset();
-        this.adDeduplicator.reset();
-        this.adFsm.reset();
-        this.teardownTier2Observer();
-        this.lastLoggedAdUnitId = null;
-        logDiagnosticEvent(DIAGNOSTIC_EVENTS.NAVIGATION_RESET, { event: "yt-navigate-finish" });
-      };
-      this.navDataListener = () => {
-        if (!isExtensionContextValid()) {
-          this.destroy();
-          return;
-        }
-        this.deduplicator.reset();
-        this.adDeduplicator.reset();
-        this.adFsm.reset();
-        this.teardownTier2Observer();
-        this.lastLoggedAdUnitId = null;
-        logDiagnosticEvent(DIAGNOSTIC_EVENTS.NAVIGATION_RESET, { event: "yt-page-data-updated" });
-      };
+      this.navFinishListener = () => this.handleSpaNavigation("yt-navigate-finish");
+      this.navDataListener = () => this.handleSpaNavigation("yt-page-data-updated");
       window.addEventListener("yt-navigate-finish", this.navFinishListener);
       window.addEventListener("yt-page-data-updated", this.navDataListener);
     }
@@ -1546,25 +1593,53 @@
           textSnippet: detection.textSnippet,
           reason: detection.reason
         });
+        await this.compatibilityManager.evaluate(popupContainer);
       }
+    }
+    /**
+     * Health check ensuring the Tier 1 player observer is attached to the live #movie_player node.
+     * Re-bootstraps observation cleanly if YouTube detaches or replaces the player on SPA navigation.
+     * @returns {boolean}
+     */
+    checkPlayerHealth() {
+      if (typeof document === "undefined") return false;
+      const currentInDom = document.querySelector(SELECTORS.MOVIE_PLAYER);
+      if (this.observedPlayer && (!this.observedPlayer.isConnected || currentInDom && currentInDom !== this.observedPlayer)) {
+        if (this.playerObserver) {
+          this.playerObserver.disconnect();
+          this.playerObserver = null;
+        }
+        this.inStreamHandler.restore();
+        this.observedPlayer = null;
+        this.lastLoggedAdUnitId = null;
+        this.startPlayerObservation();
+        return false;
+      }
+      if (!this.observedPlayer && currentInDom && currentInDom.isConnected) {
+        this.startPlayerObservation();
+      }
+      return Boolean(this.observedPlayer?.isConnected);
     }
     /**
      * Tier 1 Observation: Scopes class observation strictly to #movie_player.
      * Generates 0 subtree mutations during ordinary video playback.
      */
     startPlayerObservation() {
-      if (typeof document === "undefined") return;
+      if (typeof document === "undefined") return Promise.resolve();
       const player = document.querySelector(SELECTORS.MOVIE_PLAYER);
       if (player && player.isConnected) {
-        this.attachPlayerObserver(player);
-        return;
+        return this.attachPlayerObserver(player);
       }
       const targetRoot = document.body || document.documentElement;
-      if (!targetRoot) return;
+      if (!targetRoot) return Promise.resolve();
       if (this.playerBootstrapObserver) {
         this.playerBootstrapObserver.disconnect();
       }
       this.playerBootstrapObserver = new MutationObserver(() => {
+        if (!isExtensionContextValid()) {
+          this.destroy();
+          return;
+        }
         const p = document.querySelector(SELECTORS.MOVIE_PLAYER);
         if (p && p.isConnected) {
           this.playerBootstrapObserver?.disconnect();
@@ -1576,210 +1651,100 @@
         childList: true,
         subtree: true
       });
+      return Promise.resolve();
     }
     /**
      * Attaches Tier 1 observer strictly watching class mutations on the player.
      * @param {Element} player
+     * @returns {Promise<void>}
      */
     attachPlayerObserver(player) {
+      if (this.playerBootstrapObserver) {
+        this.playerBootstrapObserver.disconnect();
+        this.playerBootstrapObserver = null;
+      }
       if (this.playerObserver) {
         this.playerObserver.disconnect();
       }
+      this.observedPlayer = player;
       this.playerObserver = new MutationObserver(() => {
         if (!isExtensionContextValid()) {
           this.destroy();
           return;
         }
-        const hasAdClass2 = player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
-        if (hasAdClass2) {
-          this.onAdStarted(player);
-        } else {
-          this.onAdEnded();
+        if (!player.isConnected) {
+          this.checkPlayerHealth();
+          return;
         }
+        this.evaluateAdState();
       });
       this.playerObserver.observe(player, {
         attributes: true,
         attributeFilter: ["class"]
       });
-      const hasAdClass = player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
-      if (hasAdClass) {
-        this.onAdStarted(player);
-      }
+      return this.evaluateAdState();
     }
     /**
-     * Invoked when #movie_player enters ad playback state.
-     * Attaches Tier 2 observer to the ad overlay and evaluates skip button.
-     * @param {Element} player
+     * Evaluates current player ad state cleanly without any Skip Ad interaction.
      */
-    onAdStarted(player) {
+    async evaluateAdState() {
       if (!isExtensionContextValid()) {
         this.destroy();
         return;
       }
-      if (this.adFsm.getState() === AD_STATES.IDLE) {
-        this.adFsm.transition(AD_STATES.AD_DETECTED);
-      }
-      if (!this.adModuleObserver) {
-        const overlay = player.querySelector(SELECTORS.AD_OVERLAY) || player;
-        this.attachTier2Observer(overlay);
-      }
-      this.scheduleAdEvaluation();
-    }
-    /**
-     * Attaches Tier 2 observer scoped strictly to the ad overlay module.
-     * @param {Element} overlay
-     */
-    attachTier2Observer(overlay) {
-      if (this.adModuleObserver) {
-        this.adModuleObserver.disconnect();
-      }
-      this.adModuleObserver = new MutationObserver(() => {
-        this.scheduleAdEvaluation();
-      });
-      this.adModuleObserver.observe(overlay, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["class", "disabled", "aria-disabled"]
-      });
-    }
-    /**
-     * Tears down Tier 2 observer and clears timers when an ad finishes or resets.
-     */
-    teardownTier2Observer() {
-      if (this.adModuleObserver) {
-        this.adModuleObserver.disconnect();
-        this.adModuleObserver = null;
-      }
-      if (this.adDebounceTimer) {
-        clearTimeout(this.adDebounceTimer);
-        this.adDebounceTimer = null;
-      }
-    }
-    /**
-     * Invoked when #movie_player exits ad playback state.
-     */
-    onAdEnded() {
-      this.teardownTier2Observer();
-      if (this.adFsm.getState() !== AD_STATES.IDLE) {
-        this.adFsm.transition(AD_STATES.AD_ENDED);
-        this.adFsm.transition(AD_STATES.IDLE);
-      }
-      this.lastLoggedAdUnitId = null;
-    }
-    /**
-     * Debounces ad skip evaluation (100ms) to allow DOM controls to settle.
-     */
-    scheduleAdEvaluation() {
-      if (this.adDebounceTimer) {
-        clearTimeout(this.adDebounceTimer);
-      }
-      this.adDebounceTimer = setTimeout(() => {
-        this.adDebounceTimer = null;
-        this.evaluateAdSkip();
-      }, LIMITS.AD_DEBOUNCE_MS);
-    }
-    /**
-     * Executes the 6-stage Ad Skip Decision Pipeline:
-     * 1. Ad Detection -> 2. FSM Update -> 3. Eligibility Resolver -> 4. Deduplication Guard -> 5. Skip Action -> 6. Transition Verifier
-     */
-    async evaluateAdSkip() {
-      if (!isExtensionContextValid()) {
-        this.destroy();
+      if (!isFeatureEffective(this.settings, "adBlocking")) {
+        await this.restoreInStreamState("ad_blocking_disabled");
         return;
       }
-      if (this.isAdProcessing) return;
-      if (!isFeatureEffective(this.settings, "adControl")) {
+      const compat = await this.compatibilityManager.evaluate();
+      if (compat.tripped) {
+        await this.restoreInStreamState("compatibility_tripped");
         return;
       }
       const detection = detectAdState();
       if (detection.state === "not_found") {
-        this.onAdEnded();
+        if (this.inStreamHandler.isActive()) {
+          await this.restoreInStreamState("ad_ended");
+        }
+        if (this.lastLoggedAdUnitId) {
+          const prevUnitId = this.lastLoggedAdUnitId;
+          this.lastLoggedAdUnitId = null;
+          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_ENDED, { adUnitId: prevUnitId });
+        }
         return;
       }
       if (detection.state === "ambiguous") {
+        if (this.inStreamHandler.isActive()) {
+          await this.restoreInStreamState("ambiguous_ad_state");
+        }
         await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_AMBIGUOUS_STATE_IGNORED, {
           reason: detection.reason,
           details: detection.details
         });
         return;
       }
-      const { playerElement, adUnitId } = detection;
-      if (this.lastLoggedAdUnitId !== adUnitId) {
-        this.lastLoggedAdUnitId = adUnitId;
-        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId });
-      }
-      if (this.adFsm.getState() === AD_STATES.IDLE || this.adFsm.getState() === AD_STATES.SKIP_ATTEMPTED) {
-        this.adFsm.transition(AD_STATES.AD_DETECTED, { adUnitId });
-      }
-      const buttonResult = findSkipButton(playerElement);
-      if (buttonResult.countdownActive) {
-        this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP, { adUnitId, secondsRemaining: buttonResult.secondsRemaining });
-        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_COUNTDOWN_ACTIVE, {
-          adUnitId,
-          secondsRemaining: buttonResult.secondsRemaining
-        });
-        return;
-      }
-      if (!buttonResult.isReady || !buttonResult.button) {
-        return;
-      }
-      if (!this.adDeduplicator.canSkip(adUnitId)) {
-        if (this.adDeduplicator.isPending(adUnitId) || this.adDeduplicator.isHandled(adUnitId)) {
-          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DEDUPLICATION_THROTTLED, {
-            adUnitId,
-            status: this.adDeduplicator.isPending(adUnitId) ? "pending" : "handled"
-          });
+      if (detection.state === "ad_playing") {
+        if (detection.adUnitId && this.lastLoggedAdUnitId !== detection.adUnitId) {
+          this.lastLoggedAdUnitId = detection.adUnitId;
+          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId: detection.adUnitId });
         }
-        return;
-      }
-      this.adFsm.transition(AD_STATES.SKIP_READY, { adUnitId, button: buttonResult.button });
-      this.adDeduplicator.markPending(adUnitId);
-      this.adFsm.transition(AD_STATES.SKIP_ATTEMPTED, { adUnitId });
-      this.isAdProcessing = true;
-      try {
-        const actionResult = executeSkipAction(buttonResult.button, adUnitId, playerElement);
-        if (!actionResult.success) {
-          this.adDeduplicator.unmark(adUnitId);
-          this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP);
-          return;
-        }
-        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_CLICKED, {
-          adUnitId,
-          selector: buttonResult.details?.selector || ".ytp-ad-skip-button"
-        });
-        const outcome = await verifySkipTransition(
-          playerElement,
-          adUnitId,
-          LIMITS.AD_VERIFICATION_INITIAL_DELAY_MS,
-          LIMITS.AD_VERIFICATION_MAX_TIMEOUT_MS
-        );
-        if (outcome.verified) {
-          this.adDeduplicator.markSuccess(adUnitId);
-          this.adFsm.transition(AD_STATES.AD_ENDED, { adUnitId, durationMs: outcome.durationMs });
-          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_VERIFIED, {
-            adUnitId,
-            latencyMs: outcome.durationMs,
-            reason: outcome.reason
-          });
-          if (outcome.reason === "ad_class_cleared") {
-            this.onAdEnded();
+        if (isFeatureEffective(this.settings, "inStreamAdHandling")) {
+          const outcome = this.inStreamHandler.apply(detection.playerElement, detection);
+          if (outcome.error) {
+            await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_ERROR, {
+              adUnitId: detection.adUnitId,
+              error: outcome.error
+            });
+          } else if (outcome.applied && outcome.changed) {
+            await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_HANDLED, {
+              adUnitId: detection.adUnitId,
+              muted: outcome.muted,
+              playbackRate: outcome.playbackRate
+            });
           }
-        } else {
-          this.adDeduplicator.unmark(adUnitId);
-          this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP, { adUnitId, reason: outcome.reason });
-          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_SKIP_VERIFY_FAILED, {
-            adUnitId,
-            durationMs: outcome.durationMs,
-            reason: outcome.reason
-          });
+        } else if (this.inStreamHandler.isActive()) {
+          await this.restoreInStreamState("in_stream_disabled");
         }
-      } catch (err) {
-        this.adDeduplicator.unmark(adUnitId);
-        this.adFsm.transition(AD_STATES.WAITING_FOR_SKIP);
-        console.error("[YouTube Auto Resume] Ad skip error:", err);
-      } finally {
-        this.isAdProcessing = false;
       }
     }
     /**
@@ -1802,7 +1767,11 @@
         this.playerObserver.disconnect();
         this.playerObserver = null;
       }
-      this.teardownTier2Observer();
+      this.observedPlayer = null;
+      this.lastLoggedAdUnitId = null;
+      this.inStreamHandler.restore();
+      this.compatibilityManager.destroy();
+      cleanupCosmeticFiltering();
       if (this.debounceTimer) {
         clearTimeout(this.debounceTimer);
         this.debounceTimer = null;
@@ -1820,10 +1789,7 @@
         this.navDataListener = null;
       }
       this.deduplicator.reset();
-      this.adDeduplicator.reset();
-      this.adFsm.reset();
       this.isProcessing = false;
-      this.isAdProcessing = false;
       this.debounceStartTime = 0;
       this.isInitialized = false;
     }

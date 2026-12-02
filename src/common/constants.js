@@ -12,27 +12,30 @@ export const SELECTORS = {
   TITLE: '#dialog-header h2, .title, #title',
   CONTAINER_FALLBACK: 'body',
 
-  // Ad Control Selectors
+  // Ad Blocking Player & Compatibility Selectors
   MOVIE_PLAYER: '#movie_player, .html5-video-player',
   AD_OVERLAY: '.ytp-ad-player-overlay, .ytp-ad-module',
   AD_TEXT: '.ytp-ad-text',
-  AD_PREVIEW: '.ytp-ad-preview-container',
-  SKIP_BUTTON_CONTAINER: '.ytp-ad-skip-button-container',
-  SKIP_BUTTONS: [
-    '.ytp-ad-skip-button-modern button',
-    '.ytp-ad-skip-button-modern',
-    '.ytp-skip-ad-button',
-    '.ytp-ad-skip-button-container button',
-    'button.ytp-ad-skip-button',
-    'button.ytp-ad-skip-button-text',
-  ],
+  ERROR_SCREEN: '#error-screen, ytd-player-error-message-renderer',
+  PLAYABILITY_ERROR: 'yt-playability-error-supported-renderers',
+  ENFORCEMENT_BANNER: 'ytd-enforcement-message-view-model',
+};
+
+export const CSS_CLASSES = {
+  COSMETIC_ACTIVE: 'yt-auto-resume-cosmetic-active',
+};
+
+export const DNR_RULESETS = {
+  AD_BLOCKING: 'ad_blocking_rules',
 };
 
 export const DEFAULT_SETTINGS = {
   enabled: false,
   autoResumeEnabled: true,
-  adControlEnabled: true,
-  autoClickSkip: true,
+  adBlockingEnabled: true,
+  cosmeticFilteringEnabled: true,
+  networkFilteringEnabled: true,
+  inStreamAdHandlingEnabled: false,
   youtubeEnabled: true,
   youtubeMusicEnabled: false,
   diagnosticsEnabled: false,
@@ -81,17 +84,18 @@ export const DIAGNOSTIC_EVENTS = {
   RETRY_EXHAUSTED: 'retry_exhausted',
   ACTION_EXECUTION_ERROR: 'action_execution_error',
 
-  // Ad Control Lifecycle & Detection
+  // Ad Blocking Lifecycle & Compatibility
   AD_DETECTED: 'ad_detected',
   AD_ENDED: 'ad_ended',
-  AD_SKIP_COUNTDOWN_ACTIVE: 'ad_skip_countdown_active',
-  AD_SKIP_BUTTON_FOUND: 'ad_skip_button_found',
-  AD_SKIP_BUTTON_NOT_READY: 'ad_skip_button_not_ready',
-  AD_SKIP_CLICKED: 'ad_skip_clicked',
-  AD_SKIP_VERIFIED: 'ad_skip_verified',
-  AD_SKIP_VERIFY_FAILED: 'ad_skip_verify_failed',
   AD_AMBIGUOUS_STATE_IGNORED: 'ad_ambiguous_state_ignored',
-  AD_DEDUPLICATION_THROTTLED: 'ad_deduplication_throttled',
+  COSMETIC_FILTERING_TOGGLED: 'cosmetic_filtering_toggled',
+  AD_COMPATIBILITY_WARNING_DETECTED: 'ad_compatibility_warning_detected',
+  AD_CIRCUIT_BREAKER_TRIGGERED: 'ad_circuit_breaker_triggered',
+  AD_COMPATIBILITY_RECOVERED: 'ad_compatibility_recovered',
+  NETWORK_RULESET_SYNCED: 'network_ruleset_synced',
+  IN_STREAM_AD_HANDLED: 'in_stream_ad_handled',
+  IN_STREAM_AD_RESTORED: 'in_stream_ad_restored',
+  IN_STREAM_AD_ERROR: 'in_stream_ad_error',
 };
 
 export const LIMITS = {
@@ -103,10 +107,8 @@ export const LIMITS = {
   MAX_RETRIES: 3,
   RETRY_DELAY_MS: 1000,
   SHADOW_MAX_DEPTH: 4,
-
-  // Ad Control Limits
-  AD_DEBOUNCE_MS: 100,
-  AD_VERIFICATION_INITIAL_DELAY_MS: 500,
-  AD_VERIFICATION_MAX_TIMEOUT_MS: 1500,
-  AD_MAX_SKIP_RETRIES: 1,
+  COMPATIBILITY_MAX_TRIPS: 3,
+  IN_STREAM_MIN_PLAYBACK_RATE: 0.0625,
+  IN_STREAM_MAX_PLAYBACK_RATE: 16,
+  IN_STREAM_TARGET_PLAYBACK_RATE: 16,
 };

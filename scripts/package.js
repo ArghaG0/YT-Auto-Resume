@@ -31,7 +31,10 @@ try {
   // Try using adm-zip if installed
   const { default: AdmZip } = await import('adm-zip');
   const zip = new AdmZip();
-  zip.addLocalFolder(srcDir);
+  zip.addLocalFolder(srcDir, '', (entryPath) => {
+    const normalized = entryPath.replace(/\\/g, '/');
+    return !normalized.startsWith('_metadata/') && !normalized.startsWith('.');
+  });
   zip.writeZip(zipPath);
   console.log(`Successfully created release package: ${zipPath}`);
 } catch {

@@ -6,6 +6,7 @@ try {
   await esbuild.build({
     entryPoints: [
       { in: 'src/content/content.js', out: 'content/content.bundle' },
+      { in: 'src/background/background.js', out: 'background/background.bundle' },
       { in: 'src/popup/popup.js', out: 'popup/popup.bundle' },
       { in: 'src/options/options.js', out: 'options/options.bundle' },
     ],

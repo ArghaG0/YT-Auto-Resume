@@ -21,6 +21,8 @@ export default [
         clearTimeout: 'readonly',
         setInterval: 'readonly',
         clearInterval: 'readonly',
+        ServiceWorkerGlobalScope: 'readonly',
+        self: 'readonly',
         WeakSet: 'readonly',
         Set: 'readonly',
         Map: 'readonly',

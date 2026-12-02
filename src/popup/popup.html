@@ -37,33 +37,33 @@
       </div>
     </div>
 
-    <!-- Feature Switches -->
+    <!-- Independent Capability Switches -->
     <div class="features-section">
       <div class="feature-item">
         <div class="feature-info">
-          <span class="feature-title">Inactivity Auto-Resume</span>
-          <p class="feature-desc">Resumes "Video paused. Continue watching?"</p>
+          <span class="feature-title">Auto Resume</span>
+          <p class="feature-desc">Confirms "Video paused. Continue watching?"</p>
         </div>
         <label class="switch switch-sm" for="auto-resume-toggle">
-          <input type="checkbox" id="auto-resume-toggle" role="switch" aria-label="Enable Inactivity Auto Resume">
+          <input type="checkbox" id="auto-resume-toggle" role="switch" aria-label="Enable Auto Resume">
           <span class="slider"></span>
         </label>
       </div>
 
       <div class="feature-item">
         <div class="feature-info">
-          <span class="feature-title">Auto Skip Ads</span>
-          <p class="feature-desc">Clicks "Skip ad" as soon as eligible</p>
+          <span class="feature-title">Ad Blocking</span>
+          <p class="feature-desc">Blocks ad trackers (DNR) &amp; hides page ad banners</p>
         </div>
-        <label class="switch switch-sm" for="auto-skip-toggle">
-          <input type="checkbox" id="auto-skip-toggle" role="switch" aria-label="Enable Auto Skip Ads">
+        <label class="switch switch-sm" for="ad-blocking-toggle">
+          <input type="checkbox" id="ad-blocking-toggle" role="switch" aria-label="Enable Ad Blocking">
           <span class="slider"></span>
         </label>
       </div>
     </div>
 
-    <p class="compliance-note">
-      Clicks visible skip controls without blocking requests or violating YouTube policies.
+    <p class="compliance-note" id="compliance-note">
+      100% local MV3 guard. Never clicks Skip Ad or intercepts account data; server-stitched (SSAI) stream ads cannot be stripped via DNR.
     </p>
 
     <footer class="footer">
