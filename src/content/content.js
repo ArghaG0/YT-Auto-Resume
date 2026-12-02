@@ -6,13 +6,13 @@
 import { SELECTORS, DIAGNOSTIC_EVENTS, LIMITS } from '../common/constants.js';
 import { getSettings, onSettingsChanged, isExtensionContextValid, isFeatureEffective } from '../common/storage.js';
 import { logDiagnosticEvent, updateCachedSettings } from '../common/logger.js';
-import { detectInactivityPrompt, isElementVisible } from './detector.js';
-import { findContinueButton, dispatchContinueAction } from './actions.js';
-import { PromptDeduplicator } from './deduplicator.js';
-import { detectAdState, findSkipButton } from './ad-detector.js';
-import { AdLifecycleStateMachine, AD_STATES } from './ad-state-machine.js';
-import { AdUnitDeduplicator } from './ad-deduplicator.js';
-import { executeSkipAction, verifySkipTransition } from './ad-actions.js';
+import { detectInactivityPrompt, isElementVisible } from './auto-resume/detector.js';
+import { findContinueButton, dispatchContinueAction } from './auto-resume/actions.js';
+import { PromptDeduplicator } from './auto-resume/deduplicator.js';
+import { detectAdState, findSkipButton } from './ad-blocker/ad-detector.js';
+import { AdLifecycleStateMachine, AD_STATES } from './ad-blocker/ad-state-machine.js';
+import { AdUnitDeduplicator } from './ad-blocker/ad-deduplicator.js';
+import { executeSkipAction, verifySkipTransition } from './ad-blocker/ad-actions.js';
 
 /**
  * Captures comprehensive video player telemetry for structured diagnostics.

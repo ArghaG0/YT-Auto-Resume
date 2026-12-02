@@ -226,7 +226,7 @@
     return logQueue;
   }
 
-  // src/content/detector.js
+  // src/content/auto-resume/detector.js
   var REJECTED_KEYWORDS = [
     // Subscriptions & Deletions
     "unsubscribe",
@@ -517,7 +517,7 @@
     };
   }
 
-  // src/content/actions.js
+  // src/content/auto-resume/actions.js
   var CANCEL_TERMS = ["cancel", "no", "abbruch", "annuler", "cancelar", "annulla", "\u043E\u0442\u043C\u0435\u043D\u0430", "\u30AD\u30E3\u30F3\u30BB\u30EB", "\uCDE8\uC18C", "\u0930\u0926\u094D\u0926"];
   function isCancelElement(element) {
     if (!element) return false;
@@ -597,7 +597,7 @@
     }
   }
 
-  // src/content/deduplicator.js
+  // src/content/auto-resume/deduplicator.js
   var PromptDeduplicator = class {
     /**
      * @param {number} [cooldownMs=LIMITS.COOLDOWN_MS]
@@ -713,7 +713,7 @@
     }
   };
 
-  // src/content/ad-detector.js
+  // src/content/ad-blocker/ad-detector.js
   var NON_AD_SELECTORS = [
     ".ytp-next-button",
     ".ytp-prev-button",
@@ -839,7 +839,7 @@
     return { button: null, isReady: false, countdownActive: false, reason: "button_not_found" };
   }
 
-  // src/content/ad-state-machine.js
+  // src/content/ad-blocker/ad-state-machine.js
   var AD_STATES = {
     IDLE: "IDLE",
     AD_DETECTED: "AD_DETECTED",
@@ -956,7 +956,7 @@
     }
   };
 
-  // src/content/ad-deduplicator.js
+  // src/content/ad-blocker/ad-deduplicator.js
   var AdUnitDeduplicator = class {
     /**
      * @param {number} [cooldownMs=LIMITS.COOLDOWN_MS]
@@ -1064,7 +1064,7 @@
     }
   };
 
-  // src/content/ad-actions.js
+  // src/content/ad-blocker/ad-actions.js
   function executeSkipAction(buttonElement, adUnitId, playerElement) {
     if (!buttonElement) {
       return { success: false, reason: "button_null" };

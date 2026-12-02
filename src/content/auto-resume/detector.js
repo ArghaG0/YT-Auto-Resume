@@ -2,7 +2,7 @@
  * Inactivity Prompt Detection Engine (i18n Resilient & Fail-Closed)
  */
 
-import { SELECTORS } from '../common/constants.js';
+import { SELECTORS } from '../../common/constants.js';
 
 // Negative/rejected keywords indicating destructive, subscription, navigation, error, or skip dialogs
 const REJECTED_KEYWORDS = [

@@ -3,8 +3,8 @@
  * Multi-Signal Ad Detection & Skip Button Resolution (Fail-Closed)
  */
 
-import { SELECTORS } from '../common/constants.js';
-import { checkVisualVisibility } from './detector.js';
+import { SELECTORS } from '../../common/constants.js';
+import { checkVisualVisibility } from '../auto-resume/detector.js';
 
 // Elements that must NEVER be treated as skip ad buttons
 const NON_AD_SELECTORS = [

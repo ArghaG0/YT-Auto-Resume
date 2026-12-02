@@ -3,7 +3,7 @@
  * In-Memory Tracking (No YouTube DOM Mutation)
  */
 
-import { LIMITS } from '../common/constants.js';
+import { LIMITS } from '../../common/constants.js';
 
 export class AdUnitDeduplicator {
   /**

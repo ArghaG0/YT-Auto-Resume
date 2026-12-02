@@ -3,7 +3,7 @@
  * Restricts interaction strictly to #confirm-button and prevents focus leakage
  */
 
-import { SELECTORS, LIMITS } from '../common/constants.js';
+import { SELECTORS, LIMITS } from '../../common/constants.js';
 import { isElementVisible } from './detector.js';
 
 const CANCEL_TERMS = ['cancel', 'no', 'abbruch', 'annuler', 'cancelar', 'annulla', 'отмена', 'キャンセル', '취소', 'रद्द'];

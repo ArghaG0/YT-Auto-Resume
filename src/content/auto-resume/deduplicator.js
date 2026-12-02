@@ -2,7 +2,7 @@
  * Deduplication & Cooldown Tracking Engine (Reversible Leases)
  */
 
-import { LIMITS } from '../common/constants.js';
+import { LIMITS } from '../../common/constants.js';
 
 export class PromptDeduplicator {
   /**

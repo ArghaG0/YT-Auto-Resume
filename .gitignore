@@ -8,7 +8,8 @@ dist/
 plans/
 /plans
 
-# Test Artifacts & Coverage
+# Test Artifacts, Directory & Coverage
+/test/
 coverage/
 .vitest/
 

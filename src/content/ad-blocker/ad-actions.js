@@ -2,8 +2,8 @@
  * Ad Skip Action & Transition Verification Engine
  */
 
-import { LIMITS } from '../common/constants.js';
-import { checkVisualVisibility } from './detector.js';
+import { LIMITS } from '../../common/constants.js';
+import { checkVisualVisibility } from '../auto-resume/detector.js';
 import { deriveAdUnitId } from './ad-detector.js';
 
 /**
