@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>YouTube Ad Surfaces Fixture</title></head>
+<body>
+  <ytd-app>
+    <!-- Homepage Masthead & Feed Grid -->
+    <ytd-rich-top-banner-renderer id="top-banner" class="yt-block">Promotional Banner</ytd-rich-top-banner-renderer>
+    <div id="masthead-ad" class="yt-block">Masthead Ad</div>
+
+    <ytd-rich-grid-renderer>
+      <ytd-rich-item-renderer id="normal-feed-item" class="yt-block">
+        <div id="content">
+          <ytd-rich-grid-media class="yt-block">Normal Video Title</ytd-rich-grid-media>
+        </div>
+      </ytd-rich-item-renderer>
+
+      <ytd-rich-item-renderer id="ad-feed-item" class="yt-block">
+        <div id="content">
+          <ytd-ad-slot-renderer id="feed-ad-slot" class="yt-block">Sponsored Card</ytd-ad-slot-renderer>
+        </div>
+      </ytd-rich-item-renderer>
+    </ytd-rich-grid-renderer>
+
+    <!-- Search Results -->
+    <ytd-promoted-sparkles-web-renderer id="search-ad-sparkles" class="yt-block">Ad</ytd-promoted-sparkles-web-renderer>
+    <ytd-promoted-video-renderer id="search-ad-video" class="yt-block">Promoted Video</ytd-promoted-video-renderer>
+
+    <!-- Watch Page Player & Companion Sidebar -->
+    <div id="movie_player" class="html5-video-player ad-showing yt-block">
+      <video class="yt-block"></video>
+      <div class="ytp-ad-player-overlay yt-block">Video Ad Overlay</div>
+      <div class="ytp-ad-overlay-container yt-block">Lower-Third Banner</div>
+      <div class="ytp-ad-overlay-image yt-block">Overlay Image</div>
+      <div class="ytp-chrome-top yt-block">Top Title</div>
+      <div class="ytp-chrome-bottom yt-block">
+        <button class="ytp-play-button yt-block">Play</button>
+      </div>
+    </div>
+
+    <div id="secondary">
+      <div id="player-ads" class="yt-block">Sidebar Player Ads</div>
+      <ytd-action-companion-ad-renderer id="companion-ad" class="yt-block">Companion</ytd-action-companion-ad-renderer>
+      <ytd-display-ad-renderer id="display-ad" class="yt-block">Display Ad</ytd-display-ad-renderer>
+    </div>
+
+    <!-- Auto Resume Inactivity Dialog Container -->
+    <ytd-popup-container class="yt-block">
+      <tp-yt-paper-dialog role="dialog" class="yt-block">
+        <yt-confirm-dialog-renderer class="yt-block">
+          <h2>Video paused. Continue watching?</h2>
+          <div id="confirm-button" class="yt-block">
+            <button class="yt-block">Yes</button>
+          </div>
+        </yt-confirm-dialog-renderer>
+      </tp-yt-paper-dialog>
+    </ytd-popup-container>
+  </ytd-app>
+</body>
+</html>

@@ -9,7 +9,6 @@ plans/
 /plans
 
 # Test Artifacts & Coverage
-/test/
 coverage/
 .vitest/
 
