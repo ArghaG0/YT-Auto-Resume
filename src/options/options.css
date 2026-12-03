@@ -137,6 +137,115 @@ body {
   font-size: 11px;
 }
 
+.section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.status-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 9999px;
+}
+
+.status-pill.healthy {
+  background: rgba(16, 185, 129, 0.14);
+  color: #10b981;
+}
+
+.status-pill.tripped {
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+}
+
+.subsection-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+}
+
+.subsection-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.filter-lists-container,
+.custom-exceptions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.filter-list-row,
+.custom-exception-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-color);
+}
+
+.filter-list-row.disabled {
+  opacity: 0.6;
+}
+
+.filter-list-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filter-list-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.filter-list-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.exception-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.text-input {
+  flex: 1;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-color);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.feedback-text {
+  font-size: 11px;
+  min-height: 16px;
+  color: var(--text-secondary);
+}
+
+.feedback-text.error {
+  color: #ef4444;
+}
+
+.custom-exception-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+
 .setting-info {
   display: flex;
   flex-direction: column;

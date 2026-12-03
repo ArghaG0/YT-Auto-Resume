@@ -1,0 +1,298 @@
+[
+  {
+    "id": 1,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||googleads.g.doubleclick.net^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||static.doubleclick.net^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||ad.doubleclick.net^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||stats.g.doubleclick.net^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 5,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||pagead2.googlesyndication.com^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||tpc.googlesyndication.com^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||adservice.google.com^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 8,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||googleadservices.com^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 9,
+    "priority": 35,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||2mdn.net^",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "thirdParty",
+      "resourceTypes": [
+        "xmlhttprequest",
+        "sub_frame",
+        "script",
+        "image",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 10,
+    "priority": 43,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/pagead/",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "firstParty",
+      "resourceTypes": [
+        "image",
+        "other",
+        "ping",
+        "script",
+        "sub_frame",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 11,
+    "priority": 43,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/api/stats/ads",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "firstParty",
+      "resourceTypes": [
+        "image",
+        "other",
+        "ping",
+        "xmlhttprequest"
+      ]
+    }
+  },
+  {
+    "id": 12,
+    "priority": 43,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/ptracking",
+      "initiatorDomains": [
+        "youtube.com"
+      ],
+      "excludedInitiatorDomains": [
+        "music.youtube.com"
+      ],
+      "domainType": "firstParty",
+      "resourceTypes": [
+        "image",
+        "other",
+        "ping",
+        "xmlhttprequest"
+      ]
+    }
+  }
+]

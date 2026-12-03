@@ -1,0 +1,16 @@
+! Version: 1.0.0
+! List: YouTube & Ad Beacon Network Rules (Limited MV3 DNR Subset)
+! Explicitly excludes googlevideo.com, /youtubei/v1/*, and accounts.google.com
+
+||googleads.g.doubleclick.net^$third-party,domain=youtube.com|~music.youtube.com
+||static.doubleclick.net^$third-party,domain=youtube.com|~music.youtube.com
+||ad.doubleclick.net^$third-party,domain=youtube.com|~music.youtube.com
+||stats.g.doubleclick.net^$third-party,domain=youtube.com|~music.youtube.com
+||pagead2.googlesyndication.com^$third-party,domain=youtube.com|~music.youtube.com
+||tpc.googlesyndication.com^$third-party,domain=youtube.com|~music.youtube.com
+||adservice.google.com^$third-party,domain=youtube.com|~music.youtube.com
+||googleadservices.com^$third-party,domain=youtube.com|~music.youtube.com
+||2mdn.net^$third-party,domain=youtube.com|~music.youtube.com
+||youtube.com/pagead/$first-party,xmlhttprequest,sub_frame,script,image,ping,other,domain=youtube.com|~music.youtube.com
+||youtube.com/api/stats/ads$first-party,xmlhttprequest,image,ping,other,domain=youtube.com|~music.youtube.com
+||youtube.com/ptracking$first-party,xmlhttprequest,image,ping,other,domain=youtube.com|~music.youtube.com

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "lists": [
+    {
+      "id": "youtube_network",
+      "name": "YouTube & Ad Beacon Network Rules",
+      "version": "1.0.0",
+      "kind": "network",
+      "file": "youtube-network.txt",
+      "rulesetId": "network_ads",
+      "defaultEnabled": true
+    },
+    {
+      "id": "youtube_cosmetic",
+      "name": "YouTube Validated Promoted Card Hiding",
+      "version": "1.0.0",
+      "kind": "cosmetic",
+      "file": "youtube-cosmetic.txt",
+      "rulesetId": null,
+      "defaultEnabled": true
+    }
+  ]
+}

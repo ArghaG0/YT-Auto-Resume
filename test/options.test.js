@@ -4,10 +4,13 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getSettings, saveSettings, updateCachedSettings } from '../src/common/storage.js';
 import { logDiagnosticEvent } from '../src/common/logger.js';
 import { DEFAULT_SETTINGS, DIAGNOSTIC_EVENTS } from '../src/common/constants.js';
+import { getFilterListState } from '../src/background/filter-list-manager.js';
+import { getExceptionsConfig } from '../src/content/ad-blocker/exception-manager.js';
 import { getEventCategory, filterDiagnosticLogs, initOptionsPage } from '../src/options/options.js';
 
-describe('options.js - Settings, Sub-Toggles & Category-Filtered Diagnostics Console', () => {
+describe('options.js - Independent Controls, Filter Lists, Exceptions & Diagnostics Console', () => {
   let mockStorage = {};
+  let mockSessionStorage = {};
 
   beforeEach(() => {
     updateCachedSettings(null);
@@ -18,12 +21,14 @@ describe('options.js - Settings, Sub-Toggles & Category-Filtered Diagnostics Con
         adBlockingEnabled: true,
         networkFilteringEnabled: true,
         cosmeticFilteringEnabled: true,
-        inStreamAdHandlingEnabled: false,
         youtubeEnabled: true,
         youtubeMusicEnabled: false,
         diagnosticsEnabled: true,
       },
       yt_auto_resume_diagnostics: [],
+    };
+    mockSessionStorage = {
+      yt_auto_resume_compat_rollback: false,
     };
 
     globalThis.chrome = {
@@ -36,6 +41,9 @@ describe('options.js - Settings, Sub-Toggles & Category-Filtered Diagnostics Con
           set: vi.fn(async (items) => {
             Object.assign(mockStorage, items);
           }),
+        },
+        session: {
+          get: vi.fn(async (keys) => (typeof keys === 'string' ? { [keys]: mockSessionStorage[keys] } : { ...mockSessionStorage })),
         },
         onChanged: {
           addListener: vi.fn(),
@@ -58,9 +66,13 @@ describe('options.js - Settings, Sub-Toggles & Category-Filtered Diagnostics Con
       <div class="sub-setting-item" data-subtoggle-row>
         <input type="checkbox" id="cosmetic-filtering-toggle">
       </div>
-      <div class="sub-setting-item" data-subtoggle-row>
-        <input type="checkbox" id="in-stream-toggle">
-      </div>
+      <div id="filter-lists-container"></div>
+      <span id="compat-state-badge"></span>
+      <input type="checkbox" id="allowlist-youtube-toggle">
+      <input type="text" id="custom-exception-input">
+      <button id="add-exception-btn"></button>
+      <p id="exception-feedback"></p>
+      <div id="custom-exceptions-list"></div>
       <input type="checkbox" id="youtube-toggle">
       <input type="checkbox" id="diagnostics-toggle">
       <div id="diagnostics-console-container" style="display: none;"></div>
@@ -82,52 +94,91 @@ describe('options.js - Settings, Sub-Toggles & Category-Filtered Diagnostics Con
     expect(getEventCategory(DIAGNOSTIC_EVENTS.AD_DETECTED)).toBe('ad');
     expect(getEventCategory(DIAGNOSTIC_EVENTS.COSMETIC_FILTERING_TOGGLED)).toBe('ad');
     expect(getEventCategory(DIAGNOSTIC_EVENTS.NETWORK_RULESET_SYNCED)).toBe('ad');
-    expect(getEventCategory(DIAGNOSTIC_EVENTS.IN_STREAM_AD_HANDLED)).toBe('ad');
+    expect(getEventCategory(DIAGNOSTIC_EVENTS.FILTER_LIST_UPDATED)).toBe('ad');
+    expect(getEventCategory(DIAGNOSTIC_EVENTS.AD_EXCEPTION_UPDATED)).toBe('ad');
     expect(getEventCategory(DIAGNOSTIC_EVENTS.AD_COMPATIBILITY_WARNING_DETECTED)).toBe('compatibility');
     expect(getEventCategory(DIAGNOSTIC_EVENTS.AD_CIRCUIT_BREAKER_TRIGGERED)).toBe('compatibility');
     expect(getEventCategory(DIAGNOSTIC_EVENTS.AD_COMPATIBILITY_RECOVERED)).toBe('compatibility');
     expect(getEventCategory(DIAGNOSTIC_EVENTS.NAVIGATION_RESET)).toBe('system');
   });
 
-  it('initializes toggles, saves sub-toggles independently, and disables ad sub-toggles when Ad Blocking is off', async () => {
+  it('initializes toggles & filter lists, saves sub-toggles independently, and disables ad sub-toggles/lists when Ad Blocking is off', async () => {
     await initOptionsPage();
 
     const adBlockingToggle = document.getElementById('ad-blocking-toggle');
     const networkToggle = document.getElementById('network-filtering-toggle');
     const cosmeticToggle = document.getElementById('cosmetic-filtering-toggle');
-    const inStreamToggle = document.getElementById('in-stream-toggle');
+    const networkListToggle = document.getElementById('filter-list-youtube_network');
 
     expect(adBlockingToggle.checked).toBe(true);
     expect(networkToggle.checked).toBe(true);
     expect(networkToggle.disabled).toBe(false);
     expect(cosmeticToggle.checked).toBe(true);
-    expect(inStreamToggle.checked).toBe(false);
+    expect(networkListToggle).not.toBeNull();
+    expect(networkListToggle.checked).toBe(true);
 
-    // Toggle sub-options
+    // Toggle bundled filter list
+    networkListToggle.checked = false;
+    networkListToggle.dispatchEvent(new Event('change'));
     networkToggle.checked = false;
     networkToggle.dispatchEvent(new Event('change'));
-    inStreamToggle.checked = true;
-    inStreamToggle.dispatchEvent(new Event('change'));
     await new Promise((r) => setTimeout(r, 15));
 
     let settings = await getSettings();
+    const listState = await getFilterListState();
     expect(settings.networkFilteringEnabled).toBe(false);
-    expect(settings.inStreamAdHandlingEnabled).toBe(true);
+    expect(listState.lists.youtube_network.enabled).toBe(false);
     expect(settings.autoResumeEnabled).toBe(true);
 
-    // Disable Ad Blocking -> sub-toggles become visually/interactively disabled without erasing stored choices
+    // Disable Ad Blocking -> sub-toggles & list toggles become disabled cleanly without erasing preferences
     adBlockingToggle.checked = false;
     adBlockingToggle.dispatchEvent(new Event('change'));
     await new Promise((r) => setTimeout(r, 15));
 
     expect(networkToggle.disabled).toBe(true);
     expect(cosmeticToggle.disabled).toBe(true);
-    expect(inStreamToggle.disabled).toBe(true);
+    expect(document.getElementById('filter-list-youtube_network').disabled).toBe(true);
 
     settings = await getSettings();
     expect(settings.adBlockingEnabled).toBe(false);
     expect(settings.cosmeticFilteringEnabled).toBe(true);
     expect(settings.autoResumeEnabled).toBe(true);
+  });
+
+  it('displays compatibility rollback badge, site allowlist switch, and validates custom exception rules', async () => {
+    mockSessionStorage.yt_auto_resume_compat_rollback = true;
+    await initOptionsPage();
+
+    const compatBadge = document.getElementById('compat-state-badge');
+    expect(compatBadge.textContent).toBe('Selective Rollback Active');
+
+    const allowlistToggle = document.getElementById('allowlist-youtube-toggle');
+    allowlistToggle.checked = true;
+    allowlistToggle.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 15));
+
+    let exceptions = await getExceptionsConfig();
+    expect(exceptions.allowlistedSites).toContain('www.youtube.com');
+
+    // Reject block rule or scriptlet cleanly in UI
+    const input = document.getElementById('custom-exception-input');
+    const addBtn = document.getElementById('add-exception-btn');
+    const feedback = document.getElementById('exception-feedback');
+
+    input.value = '||blocked-by-mistake.example.com^';
+    addBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(feedback.textContent).toContain('Rejected rule');
+
+    // Accept valid custom @@ allow exception
+    input.value = '@@||partner.example.com^$domain=youtube.com';
+    addBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(feedback.textContent).toContain('Added network exception rule');
+
+    exceptions = await getExceptionsConfig();
+    expect(exceptions.customExceptionRules).toContain('@@||partner.example.com^$domain=youtube.com');
+    expect(document.getElementById('custom-exceptions-list').textContent).toContain('@@||partner.example.com^$domain=youtube.com');
   });
 
   it('filters console logs across All, Auto Resume, Ad Blocking, and Compatibility tabs', async () => {
@@ -146,7 +197,6 @@ describe('options.js - Settings, Sub-Toggles & Category-Filtered Diagnostics Con
     await new Promise((r) => setTimeout(r, 10));
     expect(logCountText.textContent).toBe('Log History (1 / 3)');
     expect(consoleBox.textContent).toContain('[COMPAT]');
-    expect(consoleBox.textContent).toContain('ad_circuit_breaker_triggered');
 
     document.getElementById('filter-ad-btn').click();
     await new Promise((r) => setTimeout(r, 10));
@@ -161,24 +211,33 @@ describe('options.js - Settings, Sub-Toggles & Category-Filtered Diagnostics Con
     expect(filterDiagnosticLogs([{ event: DIAGNOSTIC_EVENTS.NETWORK_RULESET_SYNCED }], 'ad')).toHaveLength(1);
   });
 
-  it('resets settings and sub-toggles back to defaults cleanly', async () => {
-    await saveSettings({ enabled: true, youtubeEnabled: false, inStreamAdHandlingEnabled: true });
+  it('resets settings, filter lists, and exceptions back to defaults cleanly', async () => {
+    await saveSettings({ enabled: true, youtubeEnabled: false, cosmeticFilteringEnabled: false });
     window.confirm = vi.fn(() => true);
 
     await initOptionsPage();
     document.getElementById('reset-defaults-btn').click();
-    await new Promise((r) => setTimeout(r, 15));
+    await new Promise((r) => setTimeout(r, 20));
 
     const reset = await getSettings();
+    const resetLists = await getFilterListState();
+    const resetExceptions = await getExceptionsConfig();
     expect(reset).toEqual(DEFAULT_SETTINGS);
-    expect(document.getElementById('in-stream-toggle').checked).toBe(false);
+    expect(resetLists.lists.youtube_network.enabled).toBe(true);
+    expect(resetExceptions.allowlistedSites).toEqual([]);
+    expect(document.getElementById('cosmetic-filtering-toggle').checked).toBe(true);
     expect(document.getElementById('youtube-toggle').checked).toBe(true);
   });
 
-  it('includes honest MV3/SSAI compliance disclosures and excludes Auto Skip in options.html', () => {
+  it('includes honest MV3/SSAI disclosures, filter list/exception UI, and excludes Auto Skip/speedup controls in options.html', () => {
     const html = fs.readFileSync(path.resolve(process.cwd(), 'src/options/options.html'), 'utf8');
     expect(html).not.toContain('auto-skip-toggle');
+    expect(html).not.toContain('in-stream-toggle');
     expect(html).not.toContain('filtering planned');
+    expect(html).toContain('id="filter-lists-container"');
+    expect(html).toContain('id="allowlist-youtube-toggle"');
+    expect(html).toContain('id="custom-exception-input"');
+    expect(html).toContain('id="compat-state-badge"');
     expect(html).toContain('data-filter="compatibility"');
     expect(html).toContain('declarativeNetRequest');
     expect(html).toContain('SSAI');

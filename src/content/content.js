@@ -3,16 +3,21 @@
  * 100% Diagnostic Observability, Bounded Debounce, Two-Phase Verification, Retries, and Recovery
  */
 
-import { SELECTORS, DIAGNOSTIC_EVENTS, LIMITS } from '../common/constants.js';
+import { SELECTORS, DIAGNOSTIC_EVENTS, LIMITS, STORAGE_KEYS } from '../common/constants.js';
 import { getSettings, onSettingsChanged, isExtensionContextValid, isFeatureEffective } from '../common/storage.js';
 import { logDiagnosticEvent, updateCachedSettings } from '../common/logger.js';
 import { detectInactivityPrompt, isElementVisible } from './auto-resume/detector.js';
 import { findContinueButton, dispatchContinueAction } from './auto-resume/actions.js';
 import { PromptDeduplicator } from './auto-resume/deduplicator.js';
 import { detectAdState } from './ad-blocker/ad-detector.js';
-import { syncCosmeticFiltering, cleanupCosmeticFiltering } from './ad-blocker/cosmetic-controller.js';
+import { CosmeticManager, cleanupCosmeticFiltering } from './ad-blocker/cosmetic-manager.js';
 import { CompatibilityManager } from './ad-blocker/compatibility-manager.js';
-import { InStreamAdHandler } from './ad-blocker/in-stream-handler.js';
+import { getFilterListState, isBundledListEnabled } from '../background/filter-list-manager.js';
+import {
+  getExceptionsConfig,
+  isFeatureSuppressedByException,
+  extractCustomCosmeticExceptionsText,
+} from './ad-blocker/exception-manager.js';
 
 /**
  * Captures comprehensive video player telemetry for structured diagnostics.
@@ -66,13 +71,15 @@ export class YouTubeAutoResumeCoordinator {
     this.playerObserver = null; // Tier 1 observer (watching #movie_player class only)
     this.playerBootstrapObserver = null;
     this.lastLoggedAdUnitId = null;
-    this.inStreamHandler = new InStreamAdHandler();
+    this.cosmeticManager = new CosmeticManager();
+    this.auxStorageListener = null;
     this.compatibilityManager = new CompatibilityManager({
-      onTrip: () => {
+      onTrip: (issue) => {
         this.lastLoggedAdUnitId = null;
-        this.inStreamHandler.restore();
-        cleanupCosmeticFiltering();
-        this.notifyCompatibilityState(true);
+        if (!this.compatibilityManager.isTierAllowed('cosmetic')) {
+          this.cosmeticManager.cleanup();
+        }
+        this.notifyCompatibilityState(Boolean(issue?.disabledTiers?.network), issue?.disabledTiers);
       },
     });
   }
@@ -81,11 +88,16 @@ export class YouTubeAutoResumeCoordinator {
    * Notifies background worker of compatibility circuit-breaker state changes so DNR
    * rulesets pause/restore safely across the browser session.
    * @param {boolean} tripped
+   * @param {{ cosmetic?: boolean, network?: boolean }} [disabledTiers]
    */
-  notifyCompatibilityState(tripped) {
+  notifyCompatibilityState(tripped, disabledTiers) {
     try {
       if (isExtensionContextValid() && typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
-        const res = chrome.runtime.sendMessage({ type: 'COMPATIBILITY_CIRCUIT_STATE', tripped });
+        const res = chrome.runtime.sendMessage({
+          type: 'COMPATIBILITY_CIRCUIT_STATE',
+          tripped,
+          ...(disabledTiers ? { disabledTiers } : {}),
+        });
         if (res && typeof res.catch === 'function') {
           res.catch(() => {});
         }
@@ -125,13 +137,11 @@ export class YouTubeAutoResumeCoordinator {
         this.compatibilityManager.reset();
       }
       await this.syncAdBlockingState();
-      await this.evaluateAdState();
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.SETTINGS_UPDATED, {
         enabled: newSettings.enabled,
         autoResumeEnabled: newSettings.autoResumeEnabled,
         adBlockingEnabled: newSettings.adBlockingEnabled,
         cosmeticFilteringEnabled: newSettings.cosmeticFilteringEnabled,
-        inStreamAdHandlingEnabled: newSettings.inStreamAdHandlingEnabled,
         youtubeEnabled: newSettings.youtubeEnabled,
       });
       if (!this.settings.enabled) {
@@ -139,6 +149,17 @@ export class YouTubeAutoResumeCoordinator {
         this.lastLoggedAdUnitId = null;
       }
     });
+
+    // Listen to filter-list or site-exception updates in storage
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      this.auxStorageListener = (changes, areaName) => {
+        if (areaName !== 'local') return;
+        if (changes[STORAGE_KEYS.FILTER_LIST_STATE] || changes[STORAGE_KEYS.EXCEPTIONS]) {
+          this.syncAdBlockingState();
+        }
+      };
+      chrome.storage.onChanged.addListener(this.auxStorageListener);
+    }
 
     // Listen for YouTube SPA navigations
     this.setupNavigationListeners();
@@ -175,36 +196,31 @@ export class YouTubeAutoResumeCoordinator {
   }
 
   /**
-   * Restores saved pre-ad playback state synchronously and logs diagnostics if changed.
-   * @param {string} reason
-   * @returns {Promise<boolean>}
-   */
-  restoreInStreamState(reason) {
-    const result = this.inStreamHandler.restore();
-    if (!result.restored) {
-      return Promise.resolve(false);
-    }
-    return logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_RESTORED, {
-      reason,
-      previousMuted: result.previousMuted,
-      previousPlaybackRate: result.previousPlaybackRate,
-    }).then(() => true);
-  }
-
-  /**
-   * Synchronizes cosmetic and in-stream filtering with user settings and CompatibilityManager safety gate.
+   * Synchronizes cosmetic filtering with user settings and CompatibilityManager safety gate.
    * @returns {Promise<boolean>}
    */
   async syncAdBlockingState() {
-    if (!this.compatibilityManager.isFilteringAllowed()) {
-      await this.restoreInStreamState('compatibility_blocked');
-      cleanupCosmeticFiltering();
+    if (!this.compatibilityManager.isTierAllowed('cosmetic')) {
+      this.cosmeticManager.cleanup();
       return false;
     }
-    if (!isFeatureEffective(this.settings, 'inStreamAdHandling') && this.inStreamHandler.isActive()) {
-      await this.restoreInStreamState('feature_disabled');
-    }
-    return syncCosmeticFiltering(this.settings);
+
+    const hostname = typeof window !== 'undefined' ? window.location?.hostname || '' : '';
+    const [listState, exceptions] = await Promise.all([
+      getFilterListState(),
+      getExceptionsConfig(),
+    ]);
+
+    const cosmeticListEnabled = isBundledListEnabled(listState, 'youtube_cosmetic');
+    const suppressedByException = isFeatureSuppressedByException(exceptions, hostname, 'cosmetic');
+
+    this.cosmeticManager.setRules(extractCustomCosmeticExceptionsText(exceptions));
+
+    const effectiveSettings = this.settings && (!cosmeticListEnabled || suppressedByException)
+      ? { ...this.settings, cosmeticFilteringEnabled: false }
+      : this.settings;
+
+    return this.cosmeticManager.sync(effectiveSettings, hostname);
   }
 
   /**
@@ -218,10 +234,8 @@ export class YouTubeAutoResumeCoordinator {
     }
     this.deduplicator.reset();
     this.lastLoggedAdUnitId = null;
-    const restorePromise = this.restoreInStreamState(`navigation:${eventName}`);
     this.checkPlayerHealth();
     this.compatibilityManager.attachScopedErrorObserver();
-    await restorePromise;
     const recovered = await this.compatibilityManager.handleNavigation();
     if (recovered) {
       this.notifyCompatibilityState(false);
@@ -606,7 +620,6 @@ export class YouTubeAutoResumeCoordinator {
         this.playerObserver.disconnect();
         this.playerObserver = null;
       }
-      this.inStreamHandler.restore();
       this.observedPlayer = null;
       this.lastLoggedAdUnitId = null;
       this.startPlayerObservation();
@@ -705,21 +718,16 @@ export class YouTubeAutoResumeCoordinator {
       return;
     }
     if (!isFeatureEffective(this.settings, 'adBlocking')) {
-      await this.restoreInStreamState('ad_blocking_disabled');
       return;
     }
 
     const compat = await this.compatibilityManager.evaluate();
     if (compat.tripped) {
-      await this.restoreInStreamState('compatibility_tripped');
       return;
     }
 
     const detection = detectAdState();
     if (detection.state === 'not_found') {
-      if (this.inStreamHandler.isActive()) {
-        await this.restoreInStreamState('ad_ended');
-      }
       if (this.lastLoggedAdUnitId) {
         const prevUnitId = this.lastLoggedAdUnitId;
         this.lastLoggedAdUnitId = null;
@@ -729,9 +737,6 @@ export class YouTubeAutoResumeCoordinator {
     }
 
     if (detection.state === 'ambiguous') {
-      if (this.inStreamHandler.isActive()) {
-        await this.restoreInStreamState('ambiguous_ad_state');
-      }
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_AMBIGUOUS_STATE_IGNORED, {
         reason: detection.reason,
         details: detection.details,
@@ -739,29 +744,9 @@ export class YouTubeAutoResumeCoordinator {
       return;
     }
 
-    if (detection.state === 'ad_playing') {
-      if (detection.adUnitId && this.lastLoggedAdUnitId !== detection.adUnitId) {
-        this.lastLoggedAdUnitId = detection.adUnitId;
-        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId: detection.adUnitId });
-      }
-
-      if (isFeatureEffective(this.settings, 'inStreamAdHandling')) {
-        const outcome = this.inStreamHandler.apply(detection.playerElement, detection);
-        if (outcome.error) {
-          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_ERROR, {
-            adUnitId: detection.adUnitId,
-            error: outcome.error,
-          });
-        } else if (outcome.applied && outcome.changed) {
-          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_HANDLED, {
-            adUnitId: detection.adUnitId,
-            muted: outcome.muted,
-            playbackRate: outcome.playbackRate,
-          });
-        }
-      } else if (this.inStreamHandler.isActive()) {
-        await this.restoreInStreamState('in_stream_disabled');
-      }
+    if (detection.state === 'ad_playing' && detection.adUnitId && this.lastLoggedAdUnitId !== detection.adUnitId) {
+      this.lastLoggedAdUnitId = detection.adUnitId;
+      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId: detection.adUnitId });
     }
   }
 
@@ -787,9 +772,13 @@ export class YouTubeAutoResumeCoordinator {
     }
     this.observedPlayer = null;
     this.lastLoggedAdUnitId = null;
-    this.inStreamHandler.restore();
     this.compatibilityManager.destroy();
+    this.cosmeticManager.cleanup();
     cleanupCosmeticFiltering();
+    if (this.auxStorageListener && typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.removeListener(this.auxStorageListener);
+      this.auxStorageListener = null;
+    }
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;

@@ -160,7 +160,6 @@ describe('storage.js & logger.js - Storage and Bounded Diagnostics', () => {
       adBlockingEnabled: true,
       cosmeticFilteringEnabled: true,
       networkFilteringEnabled: true,
-      inStreamAdHandlingEnabled: true,
       youtubeEnabled: true,
       youtubeMusicEnabled: false,
       diagnosticsEnabled: false,
@@ -171,29 +170,24 @@ describe('storage.js & logger.js - Storage and Bounded Diagnostics', () => {
     expect(isFeatureEffective(baseSettings, 'adBlocking', 'www.youtube.com')).toBe(true);
     expect(isFeatureEffective(baseSettings, 'cosmeticFiltering', 'www.youtube.com')).toBe(true);
     expect(isFeatureEffective(baseSettings, 'networkFiltering', 'www.youtube.com')).toBe(true);
-    expect(isFeatureEffective(baseSettings, 'inStreamAdHandling', 'www.youtube.com')).toBe(true);
 
     // Disabled when master toggle is off
     expect(isFeatureEffective({ ...baseSettings, enabled: false }, 'autoResume', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, enabled: false }, 'adBlocking', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, enabled: false }, 'cosmeticFiltering', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, enabled: false }, 'networkFiltering', 'www.youtube.com')).toBe(false);
-    expect(isFeatureEffective({ ...baseSettings, enabled: false }, 'inStreamAdHandling', 'www.youtube.com')).toBe(false);
 
     // Sub-feature toggle off independently
     expect(isFeatureEffective({ ...baseSettings, autoResumeEnabled: false }, 'autoResume', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, autoResumeEnabled: false }, 'adBlocking', 'www.youtube.com')).toBe(true);
     expect(isFeatureEffective({ ...baseSettings, autoResumeEnabled: false }, 'cosmeticFiltering', 'www.youtube.com')).toBe(true);
     expect(isFeatureEffective({ ...baseSettings, autoResumeEnabled: false }, 'networkFiltering', 'www.youtube.com')).toBe(true);
-    expect(isFeatureEffective({ ...baseSettings, autoResumeEnabled: false }, 'inStreamAdHandling', 'www.youtube.com')).toBe(true);
     expect(isFeatureEffective({ ...baseSettings, adBlockingEnabled: false }, 'adBlocking', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, adBlockingEnabled: false }, 'cosmeticFiltering', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, adBlockingEnabled: false }, 'networkFiltering', 'www.youtube.com')).toBe(false);
-    expect(isFeatureEffective({ ...baseSettings, adBlockingEnabled: false }, 'inStreamAdHandling', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, cosmeticFilteringEnabled: false }, 'cosmeticFiltering', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, cosmeticFilteringEnabled: false }, 'networkFiltering', 'www.youtube.com')).toBe(true);
     expect(isFeatureEffective({ ...baseSettings, networkFilteringEnabled: false }, 'networkFiltering', 'www.youtube.com')).toBe(false);
-    expect(isFeatureEffective({ ...baseSettings, inStreamAdHandlingEnabled: false }, 'inStreamAdHandling', 'www.youtube.com')).toBe(false);
     expect(isFeatureEffective({ ...baseSettings, cosmeticFilteringEnabled: false }, 'autoResume', 'www.youtube.com')).toBe(true);
 
     // Domain restrictions
@@ -220,7 +214,7 @@ describe('storage.js & logger.js - Storage and Bounded Diagnostics', () => {
     expect(settingsFalse.adBlockingEnabled).toBe(false);
     expect(settingsFalse.cosmeticFilteringEnabled).toBe(true);
     expect(settingsFalse.networkFilteringEnabled).toBe(true);
-    expect(settingsFalse.inStreamAdHandlingEnabled).toBe(false);
+    expect(settingsFalse.inStreamAdHandlingEnabled).toBeUndefined();
     expect(settingsFalse.diagnosticsEnabled).toBe(true);
     expect(settingsFalse.autoClickSkip).toBeUndefined();
     expect(settingsFalse.adControlEnabled).toBeUndefined();

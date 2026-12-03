@@ -23,10 +23,12 @@ export const SELECTORS = {
 
 export const CSS_CLASSES = {
   COSMETIC_ACTIVE: 'yt-auto-resume-cosmetic-active',
+  COSMETIC_TIER_PROMOTED: 'yt-auto-resume-tier-promoted',
 };
 
 export const DNR_RULESETS = {
-  AD_BLOCKING: 'ad_blocking_rules',
+  CORE_EXCLUSIONS: 'core_exclusions',
+  NETWORK_ADS: 'network_ads',
 };
 
 export const DEFAULT_SETTINGS = {
@@ -35,7 +37,6 @@ export const DEFAULT_SETTINGS = {
   adBlockingEnabled: true,
   cosmeticFilteringEnabled: true,
   networkFilteringEnabled: true,
-  inStreamAdHandlingEnabled: false,
   youtubeEnabled: true,
   youtubeMusicEnabled: false,
   diagnosticsEnabled: false,
@@ -44,6 +45,8 @@ export const DEFAULT_SETTINGS = {
 export const STORAGE_KEYS = {
   SETTINGS: 'yt_auto_resume_settings',
   DIAGNOSTICS: 'yt_auto_resume_diagnostics',
+  FILTER_LIST_STATE: 'yt_auto_resume_filter_lists',
+  EXCEPTIONS: 'yt_auto_resume_exceptions',
 };
 
 export const DIAGNOSTIC_EVENTS = {
@@ -93,9 +96,8 @@ export const DIAGNOSTIC_EVENTS = {
   AD_CIRCUIT_BREAKER_TRIGGERED: 'ad_circuit_breaker_triggered',
   AD_COMPATIBILITY_RECOVERED: 'ad_compatibility_recovered',
   NETWORK_RULESET_SYNCED: 'network_ruleset_synced',
-  IN_STREAM_AD_HANDLED: 'in_stream_ad_handled',
-  IN_STREAM_AD_RESTORED: 'in_stream_ad_restored',
-  IN_STREAM_AD_ERROR: 'in_stream_ad_error',
+  FILTER_LIST_UPDATED: 'filter_list_updated',
+  AD_EXCEPTION_UPDATED: 'ad_exception_updated',
 };
 
 export const LIMITS = {
@@ -108,7 +110,4 @@ export const LIMITS = {
   RETRY_DELAY_MS: 1000,
   SHADOW_MAX_DEPTH: 4,
   COMPATIBILITY_MAX_TRIPS: 3,
-  IN_STREAM_MIN_PLAYBACK_RATE: 0.0625,
-  IN_STREAM_MAX_PLAYBACK_RATE: 16,
-  IN_STREAM_TARGET_PLAYBACK_RATE: 16,
 };

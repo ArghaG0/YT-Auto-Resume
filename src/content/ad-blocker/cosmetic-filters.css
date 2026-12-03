@@ -1,44 +1,25 @@
 /**
- * Declarative Off-Player Cosmetic Ad Filters for YouTube Auto Resume
+ * Validated Off-Player Cosmetic Ad Filters (Phase 4)
  *
- * Strictly scoped via `html.yt-auto-resume-cosmetic-active` and restricted to
- * clearly identified promotional UI outside player transport controls and
- * Auto Resume confirmation dialogs.
+ * Strictly scoped via `html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted`.
+ * Quarantined high-risk slot/wrapper/overlay selectors (#player-ads, #ad-slot,
+ * ytd-ad-slot-renderer, #masthead-ad, ytd-rich-top-banner-renderer,
+ * ytd-companion-slot-renderer, ytd-action-companion-ad-renderer,
+ * .ytp-ad-overlay-container, .ytp-ad-overlay-image, and :has() wrappers) were
+ * removed because blanket hiding associated with anti-adblock warnings and remains
+ * quarantined pending isolated live-Chrome verification.
+ *
+ * Protected exclusions: never hides player transport controls, video elements,
+ * #comments, or Auto Resume dialogs (<ytd-popup-container>, tp-yt-paper-dialog,
+ * #confirm-button).
  */
 
-/* 1. Homepage & Feed Masthead Promotional Banners */
-html.yt-auto-resume-cosmetic-active ytd-rich-top-banner-renderer,
-html.yt-auto-resume-cosmetic-active #masthead-ad,
-html.yt-auto-resume-cosmetic-active ytd-banner-promo-renderer {
-  display: none !important;
-}
-
-/* 2. Search Results & Feed Promoted Video / Ad Cards */
-html.yt-auto-resume-cosmetic-active ytd-promoted-sparkles-web-renderer,
-html.yt-auto-resume-cosmetic-active ytd-promoted-sparkles-text-search-renderer,
-html.yt-auto-resume-cosmetic-active ytd-promoted-video-renderer,
-html.yt-auto-resume-cosmetic-active ytd-search-pyv-renderer,
-html.yt-auto-resume-cosmetic-active ytd-in-feed-ad-layout-renderer,
-html.yt-auto-resume-cosmetic-active ytd-ad-slot-renderer,
-html.yt-auto-resume-cosmetic-active #ad-slot {
-  display: none !important;
-}
-
-/* 3. Watch Page Companion & Sidebar Promotional Containers */
-html.yt-auto-resume-cosmetic-active ytd-action-companion-ad-renderer,
-html.yt-auto-resume-cosmetic-active ytd-display-ad-renderer,
-html.yt-auto-resume-cosmetic-active ytd-companion-slot-renderer,
-html.yt-auto-resume-cosmetic-active #player-ads {
-  display: none !important;
-}
-
-/* 4. Legacy Non-Video Lower-Third Overlay Banners (Never hides .ytp-ad-player-overlay or player controls) */
-html.yt-auto-resume-cosmetic-active .ytp-ad-overlay-container,
-html.yt-auto-resume-cosmetic-active .ytp-ad-overlay-image {
-  display: none !important;
-}
-
-/* 5. Grid Wrapper Collapse for Ad-Only Feed Items (isolated rule for CSS :has() support) */
-html.yt-auto-resume-cosmetic-active ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer) {
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-banner-promo-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-promoted-sparkles-web-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-promoted-sparkles-text-search-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-promoted-video-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-search-pyv-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-in-feed-ad-layout-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-display-ad-renderer:not([data-ytar-excepted="true"]) {
   display: none !important;
 }

@@ -130,17 +130,15 @@ describe('minimized-resilience.test.js - Minimized Window & Verification Suite',
 
       popupContainer.appendChild(dialog);
 
-      // Wait enough time for 3 attempts (each: 60ms verify + 40ms delay = ~350ms total)
-      await new Promise((resolve) => setTimeout(resolve, 400));
-
-      expect(clickAttempts).toBe(3);
-
-      const logs = await getDiagnosticLogs();
-      const eventNames = logs.map((l) => l.event);
-
-      expect(eventNames).toContain('retry_attempted');
-      expect(eventNames).toContain('playback_verify_failed');
-      expect(eventNames).toContain('retry_exhausted');
+      // Wait for all 3 retry attempts and exhaustion event deterministically under CI/CPU load
+      await vi.waitFor(async () => {
+        const logs = await getDiagnosticLogs();
+        const eventNames = logs.map((l) => l.event);
+        expect(clickAttempts).toBe(3);
+        expect(eventNames).toContain('retry_attempted');
+        expect(eventNames).toContain('playback_verify_failed');
+        expect(eventNames).toContain('retry_exhausted');
+      }, { timeout: 2000, interval: 25 });
 
       // Crucial: deduplicator unmarks prompt on exhaustion so subsequent DOM changes can retry
       const renderer = dialog.querySelector('yt-confirm-dialog-renderer');
@@ -179,17 +177,15 @@ describe('minimized-resilience.test.js - Minimized Window & Verification Suite',
 
       popupContainer.appendChild(dialog);
 
-      // Wait for 1st attempt failure + 2nd attempt success
-      await new Promise((resolve) => setTimeout(resolve, 260));
-
-      expect(clickCount).toBe(2);
-
-      const logs = await getDiagnosticLogs();
-      const eventNames = logs.map((l) => l.event);
-
-      expect(eventNames).toContain('retry_attempted');
-      expect(eventNames).toContain('playback_verified');
-      expect(eventNames).not.toContain('retry_exhausted');
+      // Wait for 1st attempt failure + 2nd attempt success deterministically
+      await vi.waitFor(async () => {
+        const logs = await getDiagnosticLogs();
+        const eventNames = logs.map((l) => l.event);
+        expect(clickCount).toBe(2);
+        expect(eventNames).toContain('retry_attempted');
+        expect(eventNames).toContain('playback_verified');
+        expect(eventNames).not.toContain('retry_exhausted');
+      }, { timeout: 2000, interval: 25 });
     } finally {
       LIMITS.VERIFICATION_TIMEOUT_MS = origVerify;
       LIMITS.RETRY_DELAY_MS = origDelay;

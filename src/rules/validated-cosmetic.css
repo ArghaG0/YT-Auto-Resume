@@ -1,0 +1,10 @@
+/** Generated from src/lists/youtube-cosmetic.txt by scripts/compile-filters.js */
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-banner-promo-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-promoted-sparkles-web-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-promoted-sparkles-text-search-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-promoted-video-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-search-pyv-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-in-feed-ad-layout-renderer:not([data-ytar-excepted="true"]),
+html.yt-auto-resume-cosmetic-active.yt-auto-resume-tier-promoted ytd-display-ad-renderer:not([data-ytar-excepted="true"]) {
+  display: none !important;
+}

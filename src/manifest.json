@@ -17,9 +17,14 @@
   "declarative_net_request": {
     "rule_resources": [
       {
-        "id": "ad_blocking_rules",
+        "id": "core_exclusions",
+        "enabled": true,
+        "path": "rules/core-exclusions.json"
+      },
+      {
+        "id": "network_ads",
         "enabled": false,
-        "path": "rules/ad-blocking-rules.json"
+        "path": "rules/network-ads.json"
       }
     ]
   },

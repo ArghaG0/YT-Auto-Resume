@@ -24,6 +24,7 @@
           <span class="status-sublabel" id="status-sublabel"></span>
         </div>
       </div>
+      <div class="compat-banner" id="compat-status-banner" style="display: none;"></div>
     </div>
 
     <!-- Master Switch -->
@@ -53,23 +54,34 @@
       <div class="feature-item">
         <div class="feature-info">
           <span class="feature-title">Ad Blocking</span>
-          <p class="feature-desc">Blocks ad trackers (DNR) &amp; hides page ad banners</p>
+          <p class="feature-desc">Blocks ad trackers (DNR) &amp; validated promoted cards</p>
         </div>
         <label class="switch switch-sm" for="ad-blocking-toggle">
           <input type="checkbox" id="ad-blocking-toggle" role="switch" aria-label="Enable Ad Blocking">
           <span class="slider"></span>
         </label>
       </div>
+
+      <div class="feature-item" id="site-allowlist-row" style="display: none;">
+        <div class="feature-info">
+          <span class="feature-title">Pause Ad Blocking on Site</span>
+          <p class="feature-desc" id="site-allowlist-desc">Allowlist current YouTube host cleanly</p>
+        </div>
+        <label class="switch switch-sm" for="site-allowlist-toggle">
+          <input type="checkbox" id="site-allowlist-toggle" role="switch" aria-label="Pause Ad Blocking on Current Site">
+          <span class="slider"></span>
+        </label>
+      </div>
     </div>
 
     <p class="compliance-note" id="compliance-note">
-      100% local MV3 guard. Never clicks Skip Ad or intercepts account data; server-stitched (SSAI) stream ads cannot be stripped via DNR.
+      100% local MV3 guard. Never clicks Skip Ad or speeds up video; server-stitched (SSAI) stream ads cannot be stripped via DNR.
     </p>
 
     <footer class="footer">
       <button type="button" class="footer-btn" id="open-options-btn">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-        Options & Logs
+        Options &amp; Logs
       </button>
       <a href="https://github.com/ArghaG0/YT-Auto-Resume" target="_blank" rel="noopener noreferrer" class="footer-link" id="github-link">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path></svg>

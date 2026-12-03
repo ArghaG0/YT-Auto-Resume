@@ -2,10 +2,12 @@ import fs from 'fs';
 import path from 'path';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getSettings, updateCachedSettings } from '../src/common/storage.js';
+import { getExceptionsConfig } from '../src/content/ad-blocker/exception-manager.js';
 import { getPopupStatusDisplay, initPopupPage } from '../src/popup/popup.js';
 
-describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
+describe('popup.js - Toolbar Popup Logic, Allowlist & Compatibility Status UI', () => {
   let mockStorage = {};
+  let mockSessionStorage = {};
 
   beforeEach(() => {
     updateCachedSettings(null);
@@ -19,6 +21,9 @@ describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
         diagnosticsEnabled: false,
       },
     };
+    mockSessionStorage = {
+      yt_auto_resume_compat_rollback: false,
+    };
 
     globalThis.chrome = {
       storage: {
@@ -30,6 +35,9 @@ describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
           set: vi.fn(async (items) => {
             Object.assign(mockStorage, items);
           }),
+        },
+        session: {
+          get: vi.fn(async (keys) => (typeof keys === 'string' ? { [keys]: mockSessionStorage[keys] } : { ...mockSessionStorage })),
         },
         onChanged: {
           addListener: vi.fn(),
@@ -59,9 +67,14 @@ describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
       <span id="status-dot"></span>
       <span id="status-label"></span>
       <span id="status-sublabel"></span>
+      <div id="compat-status-banner" style="display: none;"></div>
       <input type="checkbox" id="master-toggle">
       <input type="checkbox" id="auto-resume-toggle">
       <input type="checkbox" id="ad-blocking-toggle">
+      <div id="site-allowlist-row" style="display: none;">
+        <span id="site-allowlist-desc"></span>
+        <input type="checkbox" id="site-allowlist-toggle">
+      </div>
       <button id="open-options-btn"></button>
     `;
   });
@@ -73,6 +86,7 @@ describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
     expect(document.getElementById('auto-resume-toggle').checked).toBe(true);
     expect(document.getElementById('ad-blocking-toggle').checked).toBe(true);
     expect(document.getElementById('status-label').textContent).toBe('Extension Disabled');
+    expect(document.getElementById('site-allowlist-row').style.display).toBe('flex');
   });
 
   it('updates storage and status display when master, Auto Resume, and Ad Blocking toggles change', async () => {
@@ -110,7 +124,25 @@ describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
     expect(updated.autoClickSkip).toBeUndefined();
   });
 
-  it('computes accurate status text for background YouTube tabs and paused engines', () => {
+  it('handles site allowlist toggling and compatibility rollback banner display', async () => {
+    mockStorage.yt_auto_resume_settings.enabled = true;
+    mockSessionStorage.yt_auto_resume_compat_rollback = true;
+
+    await initPopupPage();
+    const banner = document.getElementById('compat-status-banner');
+    expect(banner.style.display).toBe('block');
+    expect(banner.textContent).toContain('Compatibility guard rolled back');
+
+    const allowlistToggle = document.getElementById('site-allowlist-toggle');
+    allowlistToggle.checked = true;
+    allowlistToggle.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 15));
+
+    const exceptions = await getExceptionsConfig();
+    expect(exceptions.allowlistedSites).toContain('www.youtube.com');
+  });
+
+  it('computes accurate status text for background tabs, allowlist state, and paused engines', () => {
     const bgStatus = getPopupStatusDisplay(
       { enabled: true, autoResumeEnabled: false, adBlockingEnabled: true },
       { isYouTubeActive: false, hasBackgroundYouTubeTab: true }
@@ -119,12 +151,12 @@ describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
     expect(bgStatus.label).toBe('Active in Background');
     expect(bgStatus.sublabel).toBe('Ad Blocking active (background tab)');
 
-    const readyStatus = getPopupStatusDisplay(
-      { enabled: true, autoResumeEnabled: true, adBlockingEnabled: false },
-      { isYouTubeActive: false, hasBackgroundYouTubeTab: false }
+    const allowlistedStatus = getPopupStatusDisplay(
+      { enabled: true, autoResumeEnabled: true, adBlockingEnabled: true },
+      { isYouTubeActive: true, siteAllowlisted: true }
     );
-    expect(readyStatus.label).toBe('Ready for YouTube');
-    expect(readyStatus.sublabel).toBe('Auto Resume active');
+    expect(allowlistedStatus.sublabel).toBe('Auto Resume active');
+    expect(allowlistedStatus.banner).toContain('allowlist');
   });
 
   it('opens the options page when clicking Options & Logs', async () => {
@@ -133,11 +165,12 @@ describe('popup.js - Toolbar Popup Logic & Dual-Capability Status UI', () => {
     expect(chrome.runtime.openOptionsPage).toHaveBeenCalledTimes(1);
   });
 
-  it('excludes any Auto Skip toggle or outdated planned wording in popup.html', () => {
+  it('excludes Auto Skip/speedup claims and includes honest MV3/SSAI compliance wording in popup.html', () => {
     const html = fs.readFileSync(path.resolve(process.cwd(), 'src/popup/popup.html'), 'utf8');
     expect(html).not.toContain('auto-skip-toggle');
     expect(html).not.toContain('filtering planned');
-    expect(html).toContain('Never clicks Skip Ad');
+    expect(html).not.toContain('in-stream-toggle');
+    expect(html).toContain('Never clicks Skip Ad or speeds up video');
     expect(html).toContain('SSAI');
   });
 });

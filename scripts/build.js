@@ -1,4 +1,17 @@
 import esbuild from 'esbuild';
+import { compileBundledFilterLists } from './compile-filters.js';
+
+console.log('Compiling and validating filter lists...');
+
+try {
+  const compiled = compileBundledFilterLists(process.cwd());
+  console.log(
+    `Compiled filter lists cleanly (${compiled.coreExclusions.length} core exclusions, ${compiled.networkRules.length} network rules, ${compiled.cosmeticRules.length} cosmetic rules).`
+  );
+} catch (err) {
+  console.error('Filter list compilation failed:', err);
+  process.exit(1);
+}
 
 console.log('Building extension bundles...');
 

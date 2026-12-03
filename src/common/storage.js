@@ -60,7 +60,6 @@ function normalizeSettings(raw) {
     adBlockingEnabled: adBlocking,
     cosmeticFilteringEnabled: typeof raw.cosmeticFilteringEnabled === 'boolean' ? raw.cosmeticFilteringEnabled : DEFAULT_SETTINGS.cosmeticFilteringEnabled,
     networkFilteringEnabled: typeof raw.networkFilteringEnabled === 'boolean' ? raw.networkFilteringEnabled : DEFAULT_SETTINGS.networkFilteringEnabled,
-    inStreamAdHandlingEnabled: typeof raw.inStreamAdHandlingEnabled === 'boolean' ? raw.inStreamAdHandlingEnabled : DEFAULT_SETTINGS.inStreamAdHandlingEnabled,
     youtubeEnabled: typeof raw.youtubeEnabled === 'boolean' ? raw.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
     youtubeMusicEnabled: typeof raw.youtubeMusicEnabled === 'boolean' ? raw.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
     diagnosticsEnabled: typeof raw.diagnosticsEnabled === 'boolean' ? raw.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled,
@@ -158,7 +157,7 @@ export function onSettingsChanged(callback) {
 /**
  * Evaluates whether a specific feature is effectively active given current settings and domain.
  * @param {typeof DEFAULT_SETTINGS} settings
- * @param {'autoResume'|'adBlocking'|'cosmeticFiltering'|'networkFiltering'|'inStreamAdHandling'} feature
+ * @param {'autoResume'|'adBlocking'|'cosmeticFiltering'|'networkFiltering'} feature
  * @param {string} [domain]
  * @returns {boolean}
  */
@@ -187,9 +186,6 @@ export function isFeatureEffective(settings, feature, domain = typeof window !==
   }
   if (feature === 'networkFiltering') {
     return Boolean(settings.adBlockingEnabled && settings.networkFilteringEnabled);
-  }
-  if (feature === 'inStreamAdHandling') {
-    return Boolean(settings.adBlockingEnabled && settings.inStreamAdHandlingEnabled);
   }
   return false;
 }

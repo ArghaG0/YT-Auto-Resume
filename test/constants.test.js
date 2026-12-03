@@ -13,7 +13,9 @@ describe('constants.js - Configuration & Observability Event Schema', () => {
     expect(SELECTORS.PLAYABILITY_ERROR).toBe('yt-playability-error-supported-renderers');
     expect(SELECTORS.ENFORCEMENT_BANNER).toBe('ytd-enforcement-message-view-model');
     expect(CSS_CLASSES.COSMETIC_ACTIVE).toBe('yt-auto-resume-cosmetic-active');
-    expect(DNR_RULESETS.AD_BLOCKING).toBe('ad_blocking_rules');
+    expect(CSS_CLASSES.COSMETIC_TIER_PROMOTED).toBe('yt-auto-resume-tier-promoted');
+    expect(DNR_RULESETS.CORE_EXCLUSIONS).toBe('core_exclusions');
+    expect(DNR_RULESETS.NETWORK_ADS).toBe('network_ads');
     expect(SELECTORS.SKIP_BUTTONS).toBeUndefined();
     expect(SELECTORS.SKIP_BUTTON_CONTAINER).toBeUndefined();
     expect(SELECTORS.AD_PREVIEW).toBeUndefined();
@@ -26,17 +28,19 @@ describe('constants.js - Configuration & Observability Event Schema', () => {
       adBlockingEnabled: true,
       cosmeticFilteringEnabled: true,
       networkFilteringEnabled: true,
-      inStreamAdHandlingEnabled: false,
       youtubeEnabled: true,
       youtubeMusicEnabled: false,
       diagnosticsEnabled: false,
     });
     expect(DEFAULT_SETTINGS.autoClickSkip).toBeUndefined();
+    expect(DEFAULT_SETTINGS.inStreamAdHandlingEnabled).toBeUndefined();
   });
 
   it('defines valid storage keys', () => {
     expect(STORAGE_KEYS.SETTINGS).toBe('yt_auto_resume_settings');
     expect(STORAGE_KEYS.DIAGNOSTICS).toBe('yt_auto_resume_diagnostics');
+    expect(STORAGE_KEYS.FILTER_LIST_STATE).toBe('yt_auto_resume_filter_lists');
+    expect(STORAGE_KEYS.EXCEPTIONS).toBe('yt_auto_resume_exceptions');
   });
 
   it('contains complete diagnostic event constants without Auto Skip click events', () => {
@@ -82,9 +86,8 @@ describe('constants.js - Configuration & Observability Event Schema', () => {
       'ad_circuit_breaker_triggered',
       'ad_compatibility_recovered',
       'network_ruleset_synced',
-      'in_stream_ad_handled',
-      'in_stream_ad_restored',
-      'in_stream_ad_error',
+      'filter_list_updated',
+      'ad_exception_updated',
     ];
 
     const values = Object.values(DIAGNOSTIC_EVENTS);
@@ -92,14 +95,17 @@ describe('constants.js - Configuration & Observability Event Schema', () => {
       expect(values).toContain(evt);
     }
 
-    // Ensure Auto Skip events are removed
+    // Ensure Auto Skip and playback-rate acceleration events are removed
     expect(values).not.toContain('ad_skip_clicked');
     expect(values).not.toContain('ad_skip_verified');
     expect(values).not.toContain('ad_skip_countdown_active');
     expect(values).not.toContain('ad_deduplication_throttled');
+    expect(values).not.toContain('in_stream_ad_handled');
+    expect(values).not.toContain('in_stream_ad_restored');
+    expect(values).not.toContain('in_stream_ad_error');
   });
 
-  it('defines robust timing limits for Auto Resume debounce, verification, and retries', () => {
+  it('defines robust timing limits without skip or playback-rate speedup limits', () => {
     expect(LIMITS.MAX_DIAGNOSTICS_ENTRIES).toBe(50);
     expect(LIMITS.DEBOUNCE_MS).toBe(50);
     expect(LIMITS.MAX_DEBOUNCE_WAIT_MS).toBe(200);
@@ -109,5 +115,8 @@ describe('constants.js - Configuration & Observability Event Schema', () => {
     expect(LIMITS.SHADOW_MAX_DEPTH).toBe(4);
     expect(LIMITS.COMPATIBILITY_MAX_TRIPS).toBe(3);
     expect(LIMITS.AD_MAX_SKIP_RETRIES).toBeUndefined();
+    expect(LIMITS.IN_STREAM_MIN_PLAYBACK_RATE).toBeUndefined();
+    expect(LIMITS.IN_STREAM_MAX_PLAYBACK_RATE).toBeUndefined();
+    expect(LIMITS.IN_STREAM_TARGET_PLAYBACK_RATE).toBeUndefined();
   });
 });

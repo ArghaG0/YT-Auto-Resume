@@ -36,14 +36,14 @@
         </div>
       </section>
 
-      <!-- Card 2: Ad Blocking Engine -->
+      <!-- Card 2: Ad Blocking Engine & Bundled Filter Lists -->
       <section class="card" id="ad-blocking-section">
         <h2 class="card-title">Ad Blocking (MV3)</h2>
 
         <div class="setting-item">
           <div class="setting-info">
             <label for="ad-blocking-toggle" class="setting-label">Enable Ad Blocking</label>
-            <p class="setting-desc">Activates declarative network filtering, off-player cosmetic hiding, and compatibility rollback. Disabling this leaves Auto Resume unaffected.</p>
+            <p class="setting-desc">Activates declarative network filtering, validated off-player promoted hiding, and selective compatibility rollback. Disabling this leaves Auto Resume unaffected.</p>
           </div>
           <label class="switch" for="ad-blocking-toggle">
             <input type="checkbox" id="ad-blocking-toggle" role="switch">
@@ -55,7 +55,7 @@
           <div class="setting-item sub-setting-item" data-subtoggle-row>
             <div class="setting-info">
               <label for="network-filtering-toggle" class="setting-label">Network Ad &amp; Beacon Filtering (DNR)</label>
-              <p class="setting-desc">Blocks verified third-party ad networks and telemetry endpoints via Manifest V3 <code>declarativeNetRequest</code> without touching video streams.</p>
+              <p class="setting-desc">Blocks verified third-party ad networks and telemetry endpoints via Manifest V3 <code>declarativeNetRequest</code> while enforcing Priority-1000 exclusions for video playback and APIs.</p>
             </div>
             <label class="switch" for="network-filtering-toggle">
               <input type="checkbox" id="network-filtering-toggle" role="switch">
@@ -65,32 +65,52 @@
 
           <div class="setting-item sub-setting-item" data-subtoggle-row>
             <div class="setting-info">
-              <label for="cosmetic-filtering-toggle" class="setting-label">Cosmetic Ad Hiding (Off-Player CSS)</label>
-              <p class="setting-desc">Hides homepage masthead ads, promoted feed/search cards, and companion slots while protecting player controls and Auto Resume dialogs.</p>
+              <label for="cosmetic-filtering-toggle" class="setting-label">Cosmetic Ad Hiding (Validated Promoted Cards)</label>
+              <p class="setting-desc">Hides validated off-player promoted cards cleanly while keeping high-risk slot selectors quarantined and protecting player controls and Auto Resume dialogs.</p>
             </div>
             <label class="switch" for="cosmetic-filtering-toggle">
               <input type="checkbox" id="cosmetic-filtering-toggle" role="switch">
               <span class="slider"></span>
             </label>
           </div>
+        </div>
 
-          <div class="setting-item sub-setting-item" data-subtoggle-row>
-            <div class="setting-info">
-              <div class="label-with-badge">
-                <label for="in-stream-toggle" class="setting-label">In-Stream Ad Mitigation</label>
-                <span class="pill-badge">Experimental</span>
-              </div>
-              <p class="setting-desc">Temporarily mutes and speeds up unblocked in-stream ad segments while restoring your pre-ad speed and mute state. Never clicks Skip Ad.</p>
-            </div>
-            <label class="switch" for="in-stream-toggle">
-              <input type="checkbox" id="in-stream-toggle" role="switch">
-              <span class="slider"></span>
-            </label>
-          </div>
+        <div class="subsection-block" id="filter-lists-section">
+          <h3 class="subsection-title">Bundled Filter Lists</h3>
+          <div id="filter-lists-container" class="filter-lists-container"></div>
         </div>
       </section>
 
-      <!-- Card 3: Surfaces -->
+      <!-- Card 3: Compatibility & Exception Management -->
+      <section class="card" id="exceptions-section">
+        <div class="section-header-row">
+          <h2 class="card-title">Compatibility &amp; Exceptions</h2>
+          <span class="status-pill healthy" id="compat-state-badge">Healthy</span>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label for="allowlist-youtube-toggle" class="setting-label">Allowlist YouTube Desktop (www.youtube.com)</label>
+            <p class="setting-desc">Pauses Ad Blocking features on <code>www.youtube.com</code> while keeping Auto Resume running normally.</p>
+          </div>
+          <label class="switch" for="allowlist-youtube-toggle">
+            <input type="checkbox" id="allowlist-youtube-toggle" role="switch">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="subsection-block">
+          <h3 class="subsection-title">Custom Exception Rules (Limited Subset: <code>@@...</code> or <code>#@#...</code>)</h3>
+          <div class="exception-input-row">
+            <input type="text" id="custom-exception-input" class="text-input" placeholder="e.g. @@||partner.example.com^$domain=youtube.com or youtube.com#@#.promo-card" aria-label="Custom exception rule">
+            <button type="button" class="btn btn-secondary" id="add-exception-btn">Add Exception</button>
+          </div>
+          <p class="feedback-text" id="exception-feedback" aria-live="polite"></p>
+          <div id="custom-exceptions-list" class="custom-exceptions-list"></div>
+        </div>
+      </section>
+
+      <!-- Card 4: Surfaces -->
       <section class="card">
         <h2 class="card-title">Supported Surfaces</h2>
         <div class="setting-item">
@@ -119,7 +139,7 @@
         </div>
       </section>
 
-      <!-- Card 4: Diagnostics Console -->
+      <!-- Card 5: Diagnostics Console -->
       <section class="card">
         <h2 class="card-title">Diagnostics &amp; Event Logging</h2>
         <div class="setting-item">
@@ -157,14 +177,14 @@
         </div>
       </section>
 
-      <!-- Card 5: Transparency, Setup & Background Tips -->
+      <!-- Card 6: Transparency, Setup & Background Tips -->
       <section class="card">
         <h2 class="card-title">Capabilities, MV3 Boundaries &amp; Background Playback</h2>
         <div class="tips-grid">
           <div class="tip-box">
             <h3 class="tip-title">What This Extension Does &amp; Boundaries</h3>
             <p class="tip-desc">
-              Removes off-player promotional banners and blocks verifiable ad beacons via MV3 DNR, with fail-closed rollback on player errors. It never clicks Skip Ad, never patches page scripts, and cannot strip server-stitched (SSAI) video ads embedded in shared streams.
+              Blocks verified ad/telemetry requests via MV3 DNR and hides validated promoted cards with selective compatibility rollback. Never clicks Skip Ad, never accelerates playback speed, never injects page scriptlets, and cannot strip server-stitched (SSAI) video ads.
             </p>
           </div>
           <div class="tip-box">
@@ -176,12 +196,12 @@
         </div>
       </section>
 
-      <!-- Card 6: Reset -->
+      <!-- Card 7: Reset -->
       <section class="card danger-card">
         <div class="setting-item">
           <div class="setting-info">
             <span class="setting-label">Reset to Defaults</span>
-            <p class="setting-desc">Restores all toggles and configurations to default factory settings.</p>
+            <p class="setting-desc">Restores all toggles, lists, exceptions, and diagnostics to factory defaults.</p>
           </div>
           <button type="button" class="btn btn-outline-danger" id="reset-defaults-btn">Reset All</button>
         </div>
@@ -190,7 +210,7 @@
 
     <footer class="options-footer">
       <p class="privacy-notice" id="privacy-notice">
-        <strong>Compliance &amp; Privacy Assurance:</strong> YouTube Auto Resume runs 100% locally on your machine with zero remote code execution, zero Skip Ad automation, and zero collection of accounts or watch history.
+        <strong>Compliance &amp; Privacy Assurance:</strong> YouTube Auto Resume runs 100% locally on your machine with zero remote code execution, zero Skip Ad or playback-speed automation, and zero collection of accounts or watch history.
       </p>
       <a href="https://github.com/ArghaG0/YT-Auto-Resume" target="_blank" rel="noopener noreferrer" class="link" id="github-releases-link">
         View Project on GitHub

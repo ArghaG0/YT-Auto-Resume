@@ -1,0 +1,93 @@
+[
+  {
+    "id": 1,
+    "priority": 1000,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "||googlevideo.com/videoplayback",
+      "initiatorDomains": [
+        "youtube.com"
+      ]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 1000,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "||googlevideo.com^",
+      "initiatorDomains": [
+        "youtube.com"
+      ]
+    }
+  },
+  {
+    "id": 3,
+    "priority": 1000,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/youtubei/v1/player",
+      "initiatorDomains": [
+        "youtube.com"
+      ]
+    }
+  },
+  {
+    "id": 4,
+    "priority": 1000,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/youtubei/v1/next",
+      "initiatorDomains": [
+        "youtube.com"
+      ]
+    }
+  },
+  {
+    "id": 5,
+    "priority": 1000,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/youtubei/v1/browse",
+      "initiatorDomains": [
+        "youtube.com"
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "priority": 1000,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "||youtube.com/youtubei/v1/search",
+      "initiatorDomains": [
+        "youtube.com"
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "priority": 1000,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "urlFilter": "||accounts.google.com^",
+      "initiatorDomains": [
+        "youtube.com"
+      ]
+    }
+  }
+]

@@ -6,7 +6,7 @@
 
 A lightweight, privacy-first **Manifest V3** browser extension designed for uninterrupted YouTube playback:
 1. **Auto-resumes playback** when paused by inactivity interruptions (*"Video paused. Continue watching?"*).
-2. **MV3 Ad Blocking** combining declarative cosmetic CSS hiding, scoped `declarativeNetRequest` ad/beacon filtering, fail-closed compatibility rollback, and optional opt-in in-stream mitigation without any Auto Skip button clicking.
+2. **MV3 Ad Blocking** combining declarative cosmetic CSS hiding, scoped `declarativeNetRequest` filtering, and fail-closed compatibility rollback—never using Skip Ad button clicking, playback-rate acceleration, or fast-forwarding.
 
 Normal user pauses (spacebar, click, media keys) are always respected. Distributed directly via **GitHub Releases** for Chromium-based browsers (Chrome, Edge, Brave, Opera, Vivaldi).
 
@@ -18,9 +18,9 @@ Normal user pauses (spacebar, click, media keys) are always respected. Distribut
 - **Zero-Overhead Scoped Observation:** Monitors `<ytd-popup-container>` and `#movie_player` class attributes cleanly with automatic SPA navigation recovery and detached-node self-healing.
 - **Minimized Window Resilience:** Features a bounded debounce engine (200ms ceiling) that counteracts Chromium's background timer clamping ($\ge 1,000\text{ ms}$) when windows are minimized or occluded on Windows.
 - **Two-Phase Playback Verification:** Separates button click dispatch from playback verification, confirming actual resumption within 1,500ms before marking actions completed.
-- **Declarative MV3 Ad Blocking & Compatibility Guard:** Uses static `declarativeNetRequest` rules (`src/rules/ad-blocking-rules.json`) for verifiable ad/beacon hosts, declarative cosmetic CSS (`cosmetic-filters.css`) for off-player banners/promoted cards, a fail-closed Compatibility Manager circuit breaker for playback/anti-adblock errors, and optional opt-in muted speed-up for unblocked in-stream ads (zero Skip Ad clicking; server-stitched SSAI video segments cannot be stripped at the network layer).
+- **Declarative MV3 Ad Blocking & Compatibility Guard:** Uses compiled static `declarativeNetRequest` rules (`src/rules/core-exclusions.json` Priority 1000 endpoint exclusions + `src/rules/network-ads.json` scoped rules), validated off-player cosmetic CSS (`src/content/ad-blocker/cosmetic-filters.css`), exception allowlisting, and a Compatibility Manager circuit breaker for playback/enforcement issues (never clicks Skip Ad or alters video playback speed; server-stitched SSAI video segments cannot be stripped via DNR).
 - **Comprehensive Local Diagnostics & Filtering:** Captures diagnostic events in a local FIFO ring buffer with category filters (`All`, `Auto Resume`, `Ad Blocking`, `Compatibility`).
-- **Independent Feature & Sub-Toggles:** Independent controls for Auto Resume, Ad Blocking, Network Filtering (DNR), Cosmetic Filtering, and experimental In-Stream Mitigation.
+- **Independent Feature & Sub-Toggles:** Independent controls for Auto Resume, Ad Blocking, Network Filtering (DNR), and Cosmetic Filtering.
 - **100% Private & Local:** Zero analytics, telemetry, or external network requests. Settings and bounded diagnostics remain strictly on your local machine.
 
 ---

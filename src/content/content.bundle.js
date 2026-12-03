@@ -18,7 +18,8 @@
     ENFORCEMENT_BANNER: "ytd-enforcement-message-view-model"
   };
   var CSS_CLASSES = {
-    COSMETIC_ACTIVE: "yt-auto-resume-cosmetic-active"
+    COSMETIC_ACTIVE: "yt-auto-resume-cosmetic-active",
+    COSMETIC_TIER_PROMOTED: "yt-auto-resume-tier-promoted"
   };
   var DEFAULT_SETTINGS = {
     enabled: false,
@@ -26,14 +27,15 @@
     adBlockingEnabled: true,
     cosmeticFilteringEnabled: true,
     networkFilteringEnabled: true,
-    inStreamAdHandlingEnabled: false,
     youtubeEnabled: true,
     youtubeMusicEnabled: false,
     diagnosticsEnabled: false
   };
   var STORAGE_KEYS = {
     SETTINGS: "yt_auto_resume_settings",
-    DIAGNOSTICS: "yt_auto_resume_diagnostics"
+    DIAGNOSTICS: "yt_auto_resume_diagnostics",
+    FILTER_LIST_STATE: "yt_auto_resume_filter_lists",
+    EXCEPTIONS: "yt_auto_resume_exceptions"
   };
   var DIAGNOSTIC_EVENTS = {
     // Lifecycle & Configuration
@@ -76,9 +78,8 @@
     AD_CIRCUIT_BREAKER_TRIGGERED: "ad_circuit_breaker_triggered",
     AD_COMPATIBILITY_RECOVERED: "ad_compatibility_recovered",
     NETWORK_RULESET_SYNCED: "network_ruleset_synced",
-    IN_STREAM_AD_HANDLED: "in_stream_ad_handled",
-    IN_STREAM_AD_RESTORED: "in_stream_ad_restored",
-    IN_STREAM_AD_ERROR: "in_stream_ad_error"
+    FILTER_LIST_UPDATED: "filter_list_updated",
+    AD_EXCEPTION_UPDATED: "ad_exception_updated"
   };
   var LIMITS = {
     MAX_DIAGNOSTICS_ENTRIES: 50,
@@ -89,10 +90,7 @@
     MAX_RETRIES: 3,
     RETRY_DELAY_MS: 1e3,
     SHADOW_MAX_DEPTH: 4,
-    COMPATIBILITY_MAX_TRIPS: 3,
-    IN_STREAM_MIN_PLAYBACK_RATE: 0.0625,
-    IN_STREAM_MAX_PLAYBACK_RATE: 16,
-    IN_STREAM_TARGET_PLAYBACK_RATE: 16
+    COMPATIBILITY_MAX_TRIPS: 3
   };
 
   // src/common/storage.js
@@ -121,7 +119,6 @@
       adBlockingEnabled: adBlocking,
       cosmeticFilteringEnabled: typeof raw.cosmeticFilteringEnabled === "boolean" ? raw.cosmeticFilteringEnabled : DEFAULT_SETTINGS.cosmeticFilteringEnabled,
       networkFilteringEnabled: typeof raw.networkFilteringEnabled === "boolean" ? raw.networkFilteringEnabled : DEFAULT_SETTINGS.networkFilteringEnabled,
-      inStreamAdHandlingEnabled: typeof raw.inStreamAdHandlingEnabled === "boolean" ? raw.inStreamAdHandlingEnabled : DEFAULT_SETTINGS.inStreamAdHandlingEnabled,
       youtubeEnabled: typeof raw.youtubeEnabled === "boolean" ? raw.youtubeEnabled : DEFAULT_SETTINGS.youtubeEnabled,
       youtubeMusicEnabled: typeof raw.youtubeMusicEnabled === "boolean" ? raw.youtubeMusicEnabled : DEFAULT_SETTINGS.youtubeMusicEnabled,
       diagnosticsEnabled: typeof raw.diagnosticsEnabled === "boolean" ? raw.diagnosticsEnabled : DEFAULT_SETTINGS.diagnosticsEnabled
@@ -191,9 +188,6 @@
     }
     if (feature === "networkFiltering") {
       return Boolean(settings.adBlockingEnabled && settings.networkFilteringEnabled);
-    }
-    if (feature === "inStreamAdHandling") {
-      return Boolean(settings.adBlockingEnabled && settings.inStreamAdHandlingEnabled);
     }
     return false;
   }
@@ -780,28 +774,692 @@
     };
   }
 
-  // src/content/ad-blocker/cosmetic-controller.js
-  async function syncCosmeticFiltering(settings, domain) {
-    if (typeof document === "undefined" || !document.documentElement) {
+  // src/core/filter-engine/parser.js
+  var SUPPORTED_RESOURCE_TYPES = Object.freeze({
+    script: "script",
+    image: "image",
+    stylesheet: "stylesheet",
+    font: "font",
+    media: "media",
+    xmlhttprequest: "xmlhttprequest",
+    xhr: "xmlhttprequest",
+    sub_frame: "sub_frame",
+    subdocument: "sub_frame",
+    ping: "ping",
+    beacon: "ping",
+    other: "other"
+  });
+  var UNSUPPORTED_COSMETIC_MARKERS = [
+    "##+js(",
+    "#@#+js(",
+    "#$#",
+    "#@$#",
+    "#?#",
+    "#@?#"
+  ];
+  var UNSUPPORTED_PROCEDURAL_PSEUDOS = [
+    ":has-text(",
+    ":upward(",
+    ":matches-css(",
+    ":style(",
+    ":remove(",
+    ":xpath(",
+    ":-abp-",
+    ":watch-attr("
+  ];
+  function parseDomainList(rawDomains, delimiter) {
+    const domains = [];
+    const excludedDomains = [];
+    if (!rawDomains) {
+      return { domains, excludedDomains, valid: true };
+    }
+    const tokens = rawDomains.split(delimiter).map((t) => t.trim().toLowerCase()).filter(Boolean);
+    for (const token of tokens) {
+      const isNegated = token.startsWith("~");
+      const clean = isNegated ? token.slice(1) : token;
+      if (!clean || /[\s/\\*?[\]{}]/.test(clean)) {
+        return { domains: [], excludedDomains: [], valid: false };
+      }
+      if (isNegated) {
+        excludedDomains.push(clean);
+      } else {
+        domains.push(clean);
+      }
+    }
+    return { domains, excludedDomains, valid: true };
+  }
+  function parseFilterLine(rawLine) {
+    const raw = typeof rawLine === "string" ? rawLine.trim() : "";
+    if (!raw || raw.startsWith("!") || raw.startsWith("[Adblock")) {
+      return { kind: "comment", raw };
+    }
+    for (const marker of UNSUPPORTED_COSMETIC_MARKERS) {
+      if (raw.includes(marker)) {
+        return {
+          kind: "unsupported",
+          reason: `unsupported_procedural_syntax:${marker}`,
+          raw
+        };
+      }
+    }
+    const isCosmeticException = raw.includes("#@#");
+    const cosmeticSeparator = isCosmeticException ? "#@#" : raw.includes("##") ? "##" : null;
+    if (cosmeticSeparator) {
+      const sepIndex = raw.indexOf(cosmeticSeparator);
+      const rawDomainPrefix = raw.slice(0, sepIndex).trim();
+      const selector = raw.slice(sepIndex + cosmeticSeparator.length).trim();
+      if (!selector) {
+        return { kind: "unsupported", reason: "empty_cosmetic_selector", raw };
+      }
+      const lowerSelector = selector.toLowerCase();
+      for (const pseudo of UNSUPPORTED_PROCEDURAL_PSEUDOS) {
+        if (lowerSelector.includes(pseudo)) {
+          return {
+            kind: "unsupported",
+            reason: `unsupported_procedural_pseudo:${pseudo}`,
+            raw
+          };
+        }
+      }
+      const domainInfo = parseDomainList(rawDomainPrefix, ",");
+      if (!domainInfo.valid) {
+        return { kind: "unsupported", reason: "invalid_cosmetic_domain_scope", raw };
+      }
+      return {
+        kind: "cosmetic",
+        isException: isCosmeticException,
+        domains: domainInfo.domains,
+        excludedDomains: domainInfo.excludedDomains,
+        selector,
+        raw
+      };
+    }
+    const isAllow = raw.startsWith("@@");
+    const body = isAllow ? raw.slice(2).trim() : raw;
+    const dollarIndex = body.lastIndexOf("$");
+    const rawPattern = (dollarIndex >= 0 ? body.slice(0, dollarIndex) : body).trim();
+    const rawModifiers = dollarIndex >= 0 ? body.slice(dollarIndex + 1).trim() : "";
+    if (!rawPattern) {
+      return { kind: "unsupported", reason: "empty_network_pattern", raw };
+    }
+    if (rawPattern.startsWith("/") && rawPattern.endsWith("/") && rawPattern.length >= 2) {
+      return { kind: "unsupported", reason: "unsupported_regex_literal", raw };
+    }
+    const nonWildcardChars = rawPattern.replace(/[*|^]/g, "");
+    if (nonWildcardChars.length < 3) {
+      return { kind: "unsupported", reason: "pattern_too_broad", raw };
+    }
+    let initiatorDomains = [];
+    let excludedInitiatorDomains = [];
+    let domainType = null;
+    let isBadfilter = false;
+    const resourceTypes = [];
+    if (rawModifiers) {
+      const parts = rawModifiers.split(",").map((p) => p.trim()).filter(Boolean);
+      for (const part of parts) {
+        const lower = part.toLowerCase();
+        if (lower.startsWith("domain=")) {
+          const domainSpec = part.slice("domain=".length).trim();
+          const parsedDomains = parseDomainList(domainSpec, "|");
+          if (!parsedDomains.valid) {
+            return { kind: "unsupported", reason: "invalid_domain_modifier", raw };
+          }
+          initiatorDomains = parsedDomains.domains;
+          excludedInitiatorDomains = parsedDomains.excludedDomains;
+          continue;
+        }
+        if (lower === "third-party" || lower === "3p") {
+          if (domainType === "firstParty") {
+            return { kind: "unsupported", reason: "conflicting_domain_type", raw };
+          }
+          domainType = "thirdParty";
+          continue;
+        }
+        if (lower === "~third-party" || lower === "first-party" || lower === "1p") {
+          if (domainType === "thirdParty") {
+            return { kind: "unsupported", reason: "conflicting_domain_type", raw };
+          }
+          domainType = "firstParty";
+          continue;
+        }
+        if (lower === "badfilter") {
+          isBadfilter = true;
+          continue;
+        }
+        if (SUPPORTED_RESOURCE_TYPES[lower]) {
+          const mapped = SUPPORTED_RESOURCE_TYPES[lower];
+          if (!resourceTypes.includes(mapped)) {
+            resourceTypes.push(mapped);
+          }
+          continue;
+        }
+        return { kind: "unsupported", reason: `unsupported_modifier:${lower}`, raw };
+      }
+    }
+    return {
+      kind: "network",
+      action: isAllow ? "allow" : "block",
+      urlFilter: rawPattern,
+      initiatorDomains,
+      excludedInitiatorDomains,
+      domainType,
+      resourceTypes,
+      isBadfilter,
+      raw
+    };
+  }
+  function parseFilterList(listText) {
+    const networkRules = [];
+    const cosmeticRules = [];
+    const comments = [];
+    const unsupported = [];
+    if (typeof listText !== "string" || !listText) {
+      return { networkRules, cosmeticRules, comments, unsupported };
+    }
+    const lines = listText.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const parsed = parseFilterLine(lines[i]);
+      const entry = { ...parsed, lineNumber: i + 1 };
+      if (entry.kind === "comment") {
+        comments.push(entry);
+      } else if (entry.kind === "network") {
+        networkRules.push(entry);
+      } else if (entry.kind === "cosmetic") {
+        cosmeticRules.push(entry);
+      } else {
+        unsupported.push(entry);
+      }
+    }
+    return { networkRules, cosmeticRules, comments, unsupported };
+  }
+
+  // src/core/filter-engine/deduplicator.js
+  function normalizeSortedList(list) {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    return Array.from(new Set(list.map((d) => String(d).trim().toLowerCase()).filter(Boolean))).sort();
+  }
+  function deduplicateCosmeticRules(rules) {
+    if (!Array.isArray(rules) || rules.length === 0) {
+      return { rules: [], exceptions: [], duplicateCount: 0, exceptedCount: 0 };
+    }
+    const globalExceptionSelectors = /* @__PURE__ */ new Set();
+    const domainExceptionMap = /* @__PURE__ */ new Map();
+    const exceptions = [];
+    const seenExceptions = /* @__PURE__ */ new Set();
+    for (const rule of rules) {
+      if (!rule || rule.kind !== "cosmetic" || !rule.isException) continue;
+      const domains = normalizeSortedList(rule.domains);
+      const excludedDomains = normalizeSortedList(rule.excludedDomains);
+      const selector = String(rule.selector || "").trim();
+      if (!selector) continue;
+      const exKey = `${domains.join(",")}|${excludedDomains.join(",")}|${selector}`;
+      if (!seenExceptions.has(exKey)) {
+        seenExceptions.add(exKey);
+        exceptions.push({ ...rule, domains, excludedDomains, selector });
+      }
+      if (domains.length === 0 && excludedDomains.length === 0) {
+        globalExceptionSelectors.add(selector);
+      } else {
+        for (const domain of domains) {
+          if (!domainExceptionMap.has(domain)) {
+            domainExceptionMap.set(domain, /* @__PURE__ */ new Set());
+          }
+          domainExceptionMap.get(domain).add(selector);
+        }
+      }
+    }
+    const seenRules = /* @__PURE__ */ new Set();
+    const activeRules = [];
+    let duplicateCount = 0;
+    let exceptedCount = 0;
+    for (const rule of rules) {
+      if (!rule || rule.kind !== "cosmetic" || rule.isException) continue;
+      const selector = String(rule.selector || "").trim();
+      if (!selector) continue;
+      if (globalExceptionSelectors.has(selector)) {
+        exceptedCount += 1;
+        continue;
+      }
+      let domains = normalizeSortedList(rule.domains);
+      const excludedDomains = normalizeSortedList(rule.excludedDomains);
+      if (domains.length > 0) {
+        const remainingDomains = domains.filter((d) => !domainExceptionMap.get(d)?.has(selector));
+        if (remainingDomains.length === 0) {
+          exceptedCount += 1;
+          continue;
+        }
+        domains = remainingDomains;
+      } else {
+        for (const [domain, exceptedSelectors] of domainExceptionMap.entries()) {
+          if (exceptedSelectors.has(selector) && !excludedDomains.includes(domain)) {
+            excludedDomains.push(domain);
+          }
+        }
+        excludedDomains.sort();
+      }
+      const key = `${domains.join(",")}|${excludedDomains.join(",")}|${selector}`;
+      if (seenRules.has(key)) {
+        duplicateCount += 1;
+        continue;
+      }
+      seenRules.add(key);
+      activeRules.push({
+        ...rule,
+        domains,
+        excludedDomains,
+        selector
+      });
+    }
+    return { rules: activeRules, exceptions, duplicateCount, exceptedCount };
+  }
+
+  // src/core/filter-engine/prioritizer.js
+  var PRIORITY_TIERS = Object.freeze({
+    GENERIC_BLOCK_MIN: 10,
+    GENERIC_BLOCK_MAX: 29,
+    SCOPED_BLOCK_MIN: 30,
+    SCOPED_BLOCK_MAX: 49,
+    BUNDLED_ALLOW_MIN: 70,
+    BUNDLED_ALLOW_MAX: 89,
+    MAX_NON_EXCLUSION_PRIORITY: 89,
+    DYNAMIC_ALLOW_MIN: 100,
+    DYNAMIC_ALLOW_MAX: 890,
+    CORE_EXCLUSION_PRIORITY: 1e3
+  });
+  var CHROME_DNR_ACTION_PRECEDENCE = Object.freeze({
+    allow: 6,
+    allowAllRequests: 5,
+    block: 4,
+    upgradeScheme: 3,
+    redirect: 2,
+    modifyHeaders: 1
+  });
+  function computeSpecificityOffset(rule) {
+    let score = 0;
+    if (Array.isArray(rule.initiatorDomains) && rule.initiatorDomains.length > 0) {
+      score += Math.min(8, rule.initiatorDomains.length * 2);
+    }
+    if (Array.isArray(rule.resourceTypes) && rule.resourceTypes.length > 0) {
+      score += 4;
+    }
+    if (rule.domainType) {
+      score += 3;
+    }
+    const url = String(rule.urlFilter || "");
+    if (url.includes("/") && url.indexOf("/") > 2) {
+      score += 4;
+    }
+    return Math.min(19, score);
+  }
+  function assignRulePriority(rule, { source = "bundled" } = {}) {
+    if (source === "core" || rule?.isCoreExclusion) {
+      return PRIORITY_TIERS.CORE_EXCLUSION_PRIORITY;
+    }
+    const action = rule?.action?.type || rule?.action || "block";
+    const offset = computeSpecificityOffset(rule);
+    if (action === "allow" || action === "allowAllRequests") {
+      if (source === "custom") {
+        return Math.min(PRIORITY_TIERS.DYNAMIC_ALLOW_MAX, PRIORITY_TIERS.DYNAMIC_ALLOW_MIN + offset * 10);
+      }
+      return Math.min(PRIORITY_TIERS.BUNDLED_ALLOW_MAX, PRIORITY_TIERS.BUNDLED_ALLOW_MIN + offset);
+    }
+    const hasInitiators = Array.isArray(rule?.initiatorDomains) && rule.initiatorDomains.length > 0;
+    const hasPath = String(rule?.urlFilter || "").replace(/^(\|\|[^/]+)/, "").includes("/");
+    if (hasInitiators || hasPath) {
+      return Math.min(PRIORITY_TIERS.SCOPED_BLOCK_MAX, PRIORITY_TIERS.SCOPED_BLOCK_MIN + offset);
+    }
+    return Math.min(PRIORITY_TIERS.GENERIC_BLOCK_MAX, PRIORITY_TIERS.GENERIC_BLOCK_MIN + offset);
+  }
+
+  // src/core/filter-engine/validator.js
+  var DNR_QUOTAS = Object.freeze({
+    MAX_STATIC_RULESETS: 100,
+    MAX_ENABLED_STATIC_RULESETS: 50,
+    STATIC_RULES_MAX: 3e4,
+    DYNAMIC_SAFE_RULES_MAX: 3e4,
+    DYNAMIC_UNSAFE_RULES_MAX: 5e3,
+    SESSION_RULES_MAX: 5e3,
+    REGEX_RULES_MAX: 1e3,
+    REGEX_MAX_BYTES: 2048
+  });
+  var VALID_DNR_ACTIONS = /* @__PURE__ */ new Set(["block", "allow", "allowAllRequests", "upgradeScheme", "redirect", "modifyHeaders"]);
+  var PROTECTED_SUBSTRINGS = [
+    "googlevideo",
+    "videoplayback",
+    "/youtubei/v1/player",
+    "/youtubei/v1/next",
+    "/youtubei/v1/browse",
+    "/youtubei/v1/search",
+    "youtubei/",
+    "accounts.google.com"
+  ];
+  var SAFE_YOUTUBE_SUBPATHS = ["/pagead/", "/api/stats/ads", "/ptracking"];
+  var FORBIDDEN_COSMETIC_TARGETS = [
+    "ytd-popup-container",
+    "tp-yt-paper-dialog",
+    "yt-confirm-dialog-renderer",
+    "#confirm-button",
+    "#cancel-button",
+    ".ytp-chrome-top",
+    ".ytp-chrome-bottom",
+    ".ytp-ad-player-overlay",
+    ".html5-video-player",
+    "#movie_player",
+    "#comments",
+    "ytd-comments"
+  ];
+  function getUtf8ByteLength(str) {
+    let bytes = 0;
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code < 128) {
+        bytes += 1;
+      } else if (code < 2048) {
+        bytes += 2;
+      } else if (code >= 55296 && code <= 56319) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    }
+    return bytes;
+  }
+  function findProtectedEndpointConflict(condition) {
+    if (!condition || typeof condition !== "object") {
+      return "missing_condition";
+    }
+    const requestDomains = Array.isArray(condition.requestDomains) ? condition.requestDomains.map((d) => String(d).toLowerCase()) : [];
+    for (const domain of requestDomains) {
+      if (domain.includes("googlevideo.com") || domain === "accounts.google.com") {
+        return `protected_request_domain:${domain}`;
+      }
+      if ((domain === "youtube.com" || domain.endsWith(".youtube.com")) && !condition.urlFilter && !condition.regexFilter) {
+        return `broad_youtube_request_domain:${domain}`;
+      }
+    }
+    const urlFilter = String(condition.urlFilter || "").toLowerCase();
+    const regexFilter = String(condition.regexFilter || "").toLowerCase();
+    const combined = `${urlFilter} ${regexFilter}`;
+    for (const token of PROTECTED_SUBSTRINGS) {
+      if (combined.includes(token)) {
+        return `protected_endpoint_pattern:${token}`;
+      }
+    }
+    if (urlFilter.includes("youtube.com")) {
+      const hasApprovedAdSubpath = SAFE_YOUTUBE_SUBPATHS.some((sub) => urlFilter.includes(sub));
+      if (!hasApprovedAdSubpath) {
+        return "broad_youtube_url_filter_without_safe_subpath";
+      }
+    }
+    return null;
+  }
+  function validateDnrRule(rule, { allowCoreExclusion = false } = {}) {
+    if (!rule || typeof rule !== "object") {
+      return { valid: false, reason: "invalid_rule_object" };
+    }
+    if (!Number.isInteger(rule.id) || rule.id < 1) {
+      return { valid: false, reason: "invalid_rule_id" };
+    }
+    const actionType = rule.action?.type;
+    if (!actionType || !VALID_DNR_ACTIONS.has(actionType)) {
+      return { valid: false, reason: `invalid_action_type:${actionType || "none"}` };
+    }
+    const priority = rule.priority ?? 1;
+    if (!Number.isInteger(priority) || priority < 1) {
+      return { valid: false, reason: "invalid_priority_integer" };
+    }
+    if (!allowCoreExclusion) {
+      if (priority >= PRIORITY_TIERS.CORE_EXCLUSION_PRIORITY) {
+        return { valid: false, reason: "reserved_core_exclusion_priority" };
+      }
+      if (actionType !== "allow" && actionType !== "allowAllRequests" && priority > PRIORITY_TIERS.MAX_NON_EXCLUSION_PRIORITY) {
+        return { valid: false, reason: "priority_exceeds_non_exclusion_cap" };
+      }
+    }
+    const condition = rule.condition;
+    if (!condition || typeof condition !== "object") {
+      return { valid: false, reason: "missing_condition" };
+    }
+    if (!condition.urlFilter && !condition.regexFilter && (!Array.isArray(condition.requestDomains) || condition.requestDomains.length === 0)) {
+      return { valid: false, reason: "unbounded_condition_without_url_or_domain" };
+    }
+    if (condition.urlFilter && condition.regexFilter) {
+      return { valid: false, reason: "mutually_exclusive_urlFilter_and_regexFilter" };
+    }
+    if (!allowCoreExclusion && actionType !== "allow" && actionType !== "allowAllRequests") {
+      const conflict = findProtectedEndpointConflict(condition);
+      if (conflict) {
+        return { valid: false, reason: conflict };
+      }
+    }
+    if (typeof condition.regexFilter === "string") {
+      if (getUtf8ByteLength(condition.regexFilter) >= DNR_QUOTAS.REGEX_MAX_BYTES) {
+        return { valid: false, reason: "regex_exceeds_2kb_limit" };
+      }
+      if (/\(\?[=!<]|\\[1-9]/.test(condition.regexFilter)) {
+        return { valid: false, reason: "unsupported_re2_lookaround_or_backreference" };
+      }
+      try {
+        new RegExp(condition.regexFilter);
+      } catch {
+        return { valid: false, reason: "invalid_regex_syntax" };
+      }
+    }
+    return { valid: true };
+  }
+  function validateCosmeticSelector(selector) {
+    if (typeof selector !== "string" || !selector.trim()) {
+      return { valid: false, reason: "empty_selector" };
+    }
+    const trimmed = selector.trim();
+    if (/[{};<>]|javascript:/i.test(trimmed)) {
+      return { valid: false, reason: "unsafe_css_characters" };
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower === "*" || lower === "html" || lower === "body" || lower === "div" || lower === "span") {
+      return { valid: false, reason: "overly_broad_selector" };
+    }
+    for (const protectedTarget of FORBIDDEN_COSMETIC_TARGETS) {
+      if (lower.includes(protectedTarget)) {
+        return { valid: false, reason: `protected_ui_target:${protectedTarget}` };
+      }
+    }
+    if (/(?:^|[\s>+~,])video(?:$|[\s.#[:>+~,])/i.test(lower)) {
+      return { valid: false, reason: "protected_ui_target:video" };
+    }
+    if (typeof document !== "undefined" && typeof document.createDocumentFragment === "function") {
+      try {
+        const frag = document.createDocumentFragment();
+        frag.querySelector(trimmed);
+      } catch {
+        return { valid: false, reason: "invalid_css_selector_syntax" };
+      }
+    }
+    return { valid: true };
+  }
+
+  // src/content/ad-blocker/cosmetic-manager.js
+  var DYNAMIC_STYLE_ID = "yt-auto-resume-cosmetic-style";
+  var QUARANTINED_COSMETIC_SELECTORS = Object.freeze([
+    "#player-ads",
+    "#ad-slot",
+    "ytd-ad-slot-renderer",
+    "#masthead-ad",
+    "ytd-rich-top-banner-renderer",
+    "ytd-companion-slot-renderer",
+    "ytd-action-companion-ad-renderer",
+    ".ytp-ad-overlay-container",
+    ".ytp-ad-overlay-image",
+    ":has("
+  ]);
+  function isQuarantinedSelector(selector) {
+    if (typeof selector !== "string") return false;
+    const lower = selector.toLowerCase();
+    return QUARANTINED_COSMETIC_SELECTORS.some((token) => lower.includes(token));
+  }
+  function matchesCosmeticHostname(rule, hostname) {
+    const host = String(hostname || "").trim().toLowerCase();
+    const domains = rule?.domains || [];
+    const excludedDomains = rule?.excludedDomains || [];
+    const matchesDomain = (target) => host === target || host && host.endsWith(`.${target}`);
+    if (excludedDomains.some(matchesDomain)) {
       return false;
     }
-    const shouldEnable = isFeatureEffective(settings, "cosmeticFiltering", domain);
-    const root = document.documentElement;
-    const wasEnabled = root.classList.contains(CSS_CLASSES.COSMETIC_ACTIVE);
-    if (shouldEnable && !wasEnabled) {
-      root.classList.add(CSS_CLASSES.COSMETIC_ACTIVE);
-      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.COSMETIC_FILTERING_TOGGLED, { active: true });
-    } else if (!shouldEnable && wasEnabled) {
-      root.classList.remove(CSS_CLASSES.COSMETIC_ACTIVE);
-      await logDiagnosticEvent(DIAGNOSTIC_EVENTS.COSMETIC_FILTERING_TOGGLED, { active: false });
+    if (domains.length === 0) {
+      return true;
     }
-    return shouldEnable;
+    if (!host) {
+      return domains.includes("youtube.com");
+    }
+    return domains.some(matchesDomain);
   }
-  function cleanupCosmeticFiltering() {
-    if (typeof document === "undefined" || !document.documentElement) {
-      return;
+  function compileValidatedCosmeticRules(listText, { allowQuarantined = false } = {}) {
+    const parsed = parseFilterList(listText);
+    const deduped = deduplicateCosmeticRules(parsed.cosmeticRules);
+    const activeRules = [];
+    const rejected = [];
+    for (const rule of deduped.rules) {
+      if (!allowQuarantined && isQuarantinedSelector(rule.selector)) {
+        rejected.push({ rule, reason: "quarantined_selector_requires_live_validation" });
+        continue;
+      }
+      const validation = validateCosmeticSelector(rule.selector);
+      if (!validation.valid) {
+        rejected.push({ rule, reason: validation.reason });
+        continue;
+      }
+      activeRules.push(rule);
     }
-    document.documentElement.classList.remove(CSS_CLASSES.COSMETIC_ACTIVE);
+    return {
+      activeRules,
+      exceptions: deduped.exceptions,
+      rejected,
+      unsupported: parsed.unsupported
+    };
+  }
+  var CosmeticManager = class {
+    /**
+     * @param {object} [options]
+     * @param {string} [options.customRulesText='']
+     * @param {boolean} [options.allowQuarantined=false]
+     */
+    constructor({ customRulesText = "", allowQuarantined = false } = {}) {
+      this.allowQuarantined = Boolean(allowQuarantined);
+      this.customRules = [];
+      this.exceptions = [];
+      this.rejected = [];
+      this.setRules(customRulesText);
+    }
+    /**
+     * Updates validated custom plain-CSS rules and `#@#` exceptions cleanly.
+     * @param {string} rulesText
+     */
+    setRules(rulesText) {
+      const compiled = compileValidatedCosmeticRules(rulesText, {
+        allowQuarantined: this.allowQuarantined
+      });
+      this.customRules = compiled.activeRules;
+      this.exceptions = compiled.exceptions;
+      this.rejected = compiled.rejected;
+      return compiled;
+    }
+    /**
+     * Applies `#@#` exceptions matching built-in static selectors on the current document.
+     * @param {string} hostname
+     */
+    applyBuiltInExceptions(hostname) {
+      if (typeof document === "undefined") return;
+      const prevExcepted = document.querySelectorAll('[data-ytar-excepted="true"]');
+      prevExcepted.forEach((el) => el.removeAttribute("data-ytar-excepted"));
+      for (const ex of this.exceptions) {
+        if (!matchesCosmeticHostname(ex, hostname)) continue;
+        if (!validateCosmeticSelector(ex.selector).valid) continue;
+        try {
+          const targets = document.querySelectorAll(ex.selector);
+          targets.forEach((el) => el.setAttribute("data-ytar-excepted", "true"));
+        } catch {
+        }
+      }
+    }
+    /**
+     * Renders or removes validated custom plain-CSS rules into a single isolated style tag.
+     * @param {boolean} shouldEnable
+     * @param {string} hostname
+     */
+    syncDynamicStyle(shouldEnable, hostname) {
+      if (typeof document === "undefined") return;
+      const existing = document.getElementById(DYNAMIC_STYLE_ID);
+      if (!shouldEnable || this.customRules.length === 0) {
+        existing?.remove();
+        return;
+      }
+      const activeSelectors = this.customRules.filter((r) => matchesCosmeticHostname(r, hostname)).map((r) => `html.${CSS_CLASSES.COSMETIC_ACTIVE} ${r.selector}`);
+      if (activeSelectors.length === 0) {
+        existing?.remove();
+        return;
+      }
+      const cssText = `${activeSelectors.join(",\n")} {
+  display: none !important;
+}`;
+      if (existing) {
+        existing.textContent = cssText;
+        return;
+      }
+      const styleEl = document.createElement("style");
+      styleEl.id = DYNAMIC_STYLE_ID;
+      styleEl.textContent = cssText;
+      (document.head || document.documentElement)?.appendChild(styleEl);
+    }
+    /**
+     * Synchronizes cosmetic activation classes, exception attributes, and custom rules.
+     * Logs state transitions only when effective activation changes.
+     * @param {Record<string, any> | null} settings
+     * @param {string} [domain]
+     * @returns {Promise<boolean>}
+     */
+    async sync(settings, domain = typeof window !== "undefined" ? window.location?.hostname || "" : "") {
+      if (typeof document === "undefined" || !document.documentElement) {
+        return false;
+      }
+      const shouldEnable = isFeatureEffective(settings, "cosmeticFiltering", domain);
+      const root = document.documentElement;
+      const wasEnabled = root.classList.contains(CSS_CLASSES.COSMETIC_ACTIVE);
+      if (shouldEnable) {
+        root.classList.add(CSS_CLASSES.COSMETIC_ACTIVE, CSS_CLASSES.COSMETIC_TIER_PROMOTED);
+        this.applyBuiltInExceptions(domain);
+        this.syncDynamicStyle(true, domain);
+        if (!wasEnabled) {
+          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.COSMETIC_FILTERING_TOGGLED, { active: true });
+        }
+      } else {
+        this.cleanup();
+        if (wasEnabled) {
+          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.COSMETIC_FILTERING_TOGGLED, { active: false });
+        }
+      }
+      return shouldEnable;
+    }
+    /**
+     * Removes cosmetic classes, exception markers, and dynamic style nodes cleanly.
+     */
+    cleanup() {
+      if (typeof document === "undefined" || !document.documentElement) {
+        return;
+      }
+      document.documentElement.classList.remove(
+        CSS_CLASSES.COSMETIC_ACTIVE,
+        CSS_CLASSES.COSMETIC_TIER_PROMOTED
+      );
+      document.getElementById(DYNAMIC_STYLE_ID)?.remove();
+      document.querySelectorAll('[data-ytar-excepted="true"]').forEach((el) => {
+        el.removeAttribute("data-ytar-excepted");
+      });
+    }
+  };
+  var defaultCosmeticManager = new CosmeticManager();
+  function cleanupCosmeticFiltering() {
+    defaultCosmeticManager.cleanup();
   }
 
   // src/content/ad-blocker/compatibility-manager.js
@@ -840,13 +1498,22 @@
         selector: SELECTORS.ERROR_SCREEN
       };
     }
+    const videoEl = root.querySelector("#movie_player video, .html5-video-player video, video");
+    if (videoEl && videoEl.isConnected && videoEl.error && typeof videoEl.error.code === "number") {
+      return {
+        detected: true,
+        type: "playback_media_error",
+        selector: "video",
+        mediaErrorCode: videoEl.error.code
+      };
+    }
     return { detected: false };
   }
   var CompatibilityManager = class {
     /**
      * @param {object} [options]
      * @param {number} [options.maxTrips=LIMITS.COMPATIBILITY_MAX_TRIPS]
-     * @param {(issue: { type: string, selector: string, tripCount: number, stickyDisabled: boolean }) => void} [options.onTrip]
+     * @param {(issue: { type: string, selector?: string, tripCount: number, stickyDisabled: boolean, disabledTiers: { cosmetic: boolean, network: boolean } }) => void} [options.onTrip]
      */
     constructor({ maxTrips = LIMITS.COMPATIBILITY_MAX_TRIPS, onTrip } = {}) {
       this.maxTrips = maxTrips;
@@ -855,16 +1522,44 @@
       this.stickyDisabled = false;
       this.tripCount = 0;
       this.lastIssue = null;
+      this.disabledTiers = {
+        cosmetic: false,
+        network: false
+      };
       this.errorObserver = null;
       this.observedErrorNode = null;
     }
     /**
-     * Indicates whether Ad Blocking interventions are currently allowed.
+     * Indicates whether full unfiltered Ad Blocking is active (neither tripped nor sticky-disabled).
      * Note: Does NOT gate the independent Auto Resume subsystem.
      * @returns {boolean}
      */
     isFilteringAllowed() {
       return !this.circuitTripped && !this.stickyDisabled;
+    }
+    /**
+     * Selective tier check: returns whether a specific ad-blocking tier ('cosmetic' | 'network')
+     * remains permitted under the current compatibility state.
+     * @param {'cosmetic'|'network'} tier
+     * @returns {boolean}
+     */
+    isTierAllowed(tier) {
+      if (this.stickyDisabled) return false;
+      return !this.disabledTiers[tier];
+    }
+    /**
+     * Updates selective tier rollback state based on failure type and escalation depth.
+     * Enforcement warnings roll back cosmetic filtering first; persistent failures or
+     * playback/navigation faults disable both cosmetic and network tiers.
+     * @param {string} issueType
+     */
+    applySelectiveTierRollback(issueType) {
+      if (issueType === "enforcement_warning" && !this.disabledTiers.cosmetic) {
+        this.disabledTiers.cosmetic = true;
+        return;
+      }
+      this.disabledTiers.cosmetic = true;
+      this.disabledTiers.network = true;
     }
     /**
      * Attaches an attribute-only observer directly on #error-screen (zero subtree watching).
@@ -894,29 +1589,25 @@
       });
     }
     /**
-     * Evaluates current compatibility state and trips the fail-closed circuit breaker if needed.
-     * Guards against duplicate triggers and infinite recovery loops.
-     * @param {Document|Element} [root=document]
-     * @returns {Promise<{ tripped: boolean, issue?: object }>}
+     * Records a trip event cleanly, applying selective tier rollback and invoking `onTrip`.
+     * @param {{ type: string, selector?: string, [key: string]: any }} issue
+     * @returns {Promise<{ tripped: boolean, issue: object }>}
      */
-    async evaluate(root = typeof document !== "undefined" ? document : null) {
-      if (this.circuitTripped || this.stickyDisabled) {
-        return { tripped: true, issue: this.lastIssue || void 0 };
-      }
-      const issue = detectCompatibilityIssue(root);
-      if (!issue.detected) {
-        return { tripped: false };
-      }
+    async recordTrip(issue) {
       this.circuitTripped = true;
       this.tripCount += 1;
+      this.applySelectiveTierRollback(issue.type);
       if (this.tripCount >= this.maxTrips) {
         this.stickyDisabled = true;
+        this.disabledTiers.cosmetic = true;
+        this.disabledTiers.network = true;
       }
       const payload = {
         type: issue.type,
         selector: issue.selector,
         tripCount: this.tripCount,
-        stickyDisabled: this.stickyDisabled
+        stickyDisabled: this.stickyDisabled,
+        disabledTiers: { ...this.disabledTiers }
       };
       this.lastIssue = payload;
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_COMPATIBILITY_WARNING_DETECTED, payload);
@@ -930,13 +1621,42 @@
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_CIRCUIT_BREAKER_TRIGGERED, {
         reason: issue.type,
         tripCount: this.tripCount,
-        stickyDisabled: this.stickyDisabled
+        stickyDisabled: this.stickyDisabled,
+        disabledTiers: { ...this.disabledTiers }
       });
       return { tripped: true, issue: payload };
     }
     /**
-     * Evaluates safe recovery across SPA navigation.
-     * Refuses automatic re-enabling once `stickyDisabled` is reached to prevent loops.
+     * Explicitly records a watch-page SPA navigation or player-attachment fault.
+     * Prevents duplicate trips if already tripped in the current page state.
+     * @param {string} [reason='navigation_player_missing']
+     */
+    async reportNavigationFault(reason = "navigation_player_missing") {
+      if (this.circuitTripped || this.stickyDisabled) {
+        return { tripped: true, issue: this.lastIssue || void 0 };
+      }
+      return this.recordTrip({ type: "navigation_fault", selector: reason });
+    }
+    /**
+     * Evaluates current compatibility state and trips the fail-closed circuit breaker if needed.
+     * Guards against duplicate triggers on the same page state.
+     * @param {Document|Element} [root=document]
+     * @returns {Promise<{ tripped: boolean, issue?: object }>}
+     */
+    async evaluate(root = typeof document !== "undefined" ? document : null) {
+      if (this.circuitTripped || this.stickyDisabled) {
+        return { tripped: true, issue: this.lastIssue || void 0 };
+      }
+      const issue = detectCompatibilityIssue(root);
+      if (!issue.detected) {
+        return { tripped: false };
+      }
+      return this.recordTrip(issue);
+    }
+    /**
+     * Evaluates safe recovery or escalation across SPA navigation.
+     * If a warning persists across navigation after cosmetic rollback, escalates to network
+     * rollback until `stickyDisabled` locks out recovery loops permanently for the session.
      * @param {Document|Element} [root=document]
      * @returns {Promise<boolean>} True if recovered to normal filtering state
      */
@@ -947,11 +1667,12 @@
       }
       const issue = detectCompatibilityIssue(root);
       if (issue.detected) {
-        await this.evaluate(root);
+        await this.recordTrip(issue);
         return false;
       }
       if (this.circuitTripped) {
         this.circuitTripped = false;
+        this.disabledTiers = { cosmetic: false, network: false };
         this.lastIssue = null;
         await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_COMPATIBILITY_RECOVERED, {
           tripCount: this.tripCount
@@ -968,6 +1689,7 @@
       this.stickyDisabled = false;
       this.tripCount = 0;
       this.lastIssue = null;
+      this.disabledTiers = { cosmetic: false, network: false };
     }
     /**
      * Disconnects scoped observers and clears state.
@@ -982,132 +1704,183 @@
     }
   };
 
-  // src/content/ad-blocker/in-stream-handler.js
-  function clampPlaybackRate(rate) {
-    if (typeof rate !== "number" || !Number.isFinite(rate)) {
-      return 1;
+  // src/core/filter-engine/compiler.js
+  function toChromeDnrRule(rule, id, { source = "bundled" } = {}) {
+    const priority = assignRulePriority(rule, { source });
+    const condition = {
+      urlFilter: rule.urlFilter
+    };
+    if (Array.isArray(rule.initiatorDomains) && rule.initiatorDomains.length > 0) {
+      condition.initiatorDomains = [...rule.initiatorDomains];
     }
-    return Math.min(Math.max(rate, LIMITS.IN_STREAM_MIN_PLAYBACK_RATE), LIMITS.IN_STREAM_MAX_PLAYBACK_RATE);
+    if (Array.isArray(rule.excludedInitiatorDomains) && rule.excludedInitiatorDomains.length > 0) {
+      condition.excludedInitiatorDomains = [...rule.excludedInitiatorDomains];
+    }
+    if (rule.domainType) {
+      condition.domainType = rule.domainType;
+    }
+    if (Array.isArray(rule.resourceTypes) && rule.resourceTypes.length > 0) {
+      condition.resourceTypes = [...rule.resourceTypes];
+    } else {
+      condition.resourceTypes = ["xmlhttprequest", "sub_frame", "script", "image", "ping", "other"];
+    }
+    return {
+      id,
+      priority,
+      action: { type: rule.action === "allow" ? "allow" : "block" },
+      condition
+    };
   }
-  function setPlaybackRateSafe(video, desiredRate, fallbackRates = []) {
-    if (!video || typeof video.playbackRate !== "number") {
-      return { applied: false, rate: null, error: "invalid_video_element" };
+
+  // src/background/filter-list-manager.js
+  var DEFAULT_BUNDLED_LISTS = Object.freeze([
+    {
+      id: "youtube_network",
+      name: "YouTube & Ad Beacon Network Rules",
+      version: "1.0.0",
+      kind: "network",
+      rulesetId: "network_ads",
+      defaultEnabled: true
+    },
+    {
+      id: "youtube_cosmetic",
+      name: "YouTube Validated Promoted Card Hiding",
+      version: "1.0.0",
+      kind: "cosmetic",
+      rulesetId: null,
+      defaultEnabled: true
     }
-    const target = clampPlaybackRate(desiredRate);
-    const candidates = [target, ...fallbackRates.map((r) => clampPlaybackRate(r))].filter((rate, idx, arr) => arr.indexOf(rate) === idx);
-    let lastError = null;
-    for (const candidate of candidates) {
-      try {
-        video.playbackRate = candidate;
-        return { applied: true, rate: video.playbackRate };
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-      }
+  ]);
+  function normalizeFilterListState(raw) {
+    const rawLists = raw && typeof raw.lists === "object" && raw.lists !== null ? raw.lists : {};
+    const lists = {};
+    for (const meta of DEFAULT_BUNDLED_LISTS) {
+      const storedEntry = rawLists[meta.id];
+      lists[meta.id] = {
+        id: meta.id,
+        name: meta.name,
+        version: meta.version,
+        kind: meta.kind,
+        rulesetId: meta.rulesetId,
+        enabled: typeof storedEntry?.enabled === "boolean" ? storedEntry.enabled : meta.defaultEnabled
+      };
     }
-    return { applied: false, rate: null, error: lastError || "playback_rate_rejected" };
+    return {
+      schemaVersion: 1,
+      lists,
+      customExceptionsText: typeof raw?.customExceptionsText === "string" ? raw.customExceptionsText : ""
+    };
   }
-  var InStreamAdHandler = class {
-    /**
-     * @param {object} [options]
-     * @param {number} [options.targetPlaybackRate=LIMITS.IN_STREAM_TARGET_PLAYBACK_RATE]
-     */
-    constructor({ targetPlaybackRate = LIMITS.IN_STREAM_TARGET_PLAYBACK_RATE } = {}) {
-      this.targetPlaybackRate = clampPlaybackRate(targetPlaybackRate);
-      this.snapshot = null;
+  function isBundledListEnabled(listState, listId) {
+    const entry = listState?.lists?.[listId];
+    if (typeof entry?.enabled === "boolean") {
+      return entry.enabled;
     }
-    /**
-     * Whether an in-stream ad state snapshot is currently active.
-     * @returns {boolean}
-     */
-    isActive() {
-      return Boolean(this.snapshot);
+    const meta = DEFAULT_BUNDLED_LISTS.find((l) => l.id === listId);
+    return meta ? meta.defaultEnabled : false;
+  }
+  async function getFilterListState() {
+    try {
+      if (!isExtensionContextValid() || !chrome.storage?.local) {
+        return normalizeFilterListState(null);
+      }
+      const res = await chrome.storage.local.get(STORAGE_KEYS.FILTER_LIST_STATE);
+      return normalizeFilterListState(res?.[STORAGE_KEYS.FILTER_LIST_STATE] || null);
+    } catch {
+      return normalizeFilterListState(null);
     }
-    /**
-     * Applies muted + accelerated playback during an active verified ad segment while preserving
-     * the user's pre-ad mute and playbackRate settings across multi-ad pods.
-     * @param {Element|null} playerElement
-     * @param {{ state?: string, adUnitId?: string }} [detection]
-     * @returns {{ applied: boolean, changed: boolean, muted?: boolean, playbackRate?: number, reason?: string, error?: string }}
-     */
-    apply(playerElement, detection) {
-      if (detection?.state !== "ad_playing" || !playerElement || typeof playerElement.querySelector !== "function") {
-        return { applied: false, changed: false, reason: "inactive_or_invalid_state" };
-      }
-      const video = playerElement.querySelector("video");
-      if (!video) {
-        return { applied: false, changed: false, reason: "video_not_found" };
-      }
-      if (this.snapshot && this.snapshot.video !== video) {
-        this.restore();
-      }
-      if (!this.snapshot) {
-        this.snapshot = {
-          video,
-          previousMuted: Boolean(video.muted),
-          previousPlaybackRate: clampPlaybackRate(video.playbackRate),
-          lastAppliedRate: null,
-          adUnitId: detection.adUnitId || null
+  }
+
+  // src/content/ad-blocker/exception-manager.js
+  function normalizeExceptionsConfig(raw) {
+    const allowlistedSites = Array.isArray(raw?.allowlistedSites) ? Array.from(new Set(raw.allowlistedSites.map((s) => String(s).trim().toLowerCase()).filter(Boolean))) : [];
+    const disabledFeaturesBySite = {};
+    if (raw?.disabledFeaturesBySite && typeof raw.disabledFeaturesBySite === "object") {
+      for (const [site, flags] of Object.entries(raw.disabledFeaturesBySite)) {
+        const cleanSite = String(site).trim().toLowerCase();
+        if (!cleanSite || !flags || typeof flags !== "object") continue;
+        disabledFeaturesBySite[cleanSite] = {
+          cosmetic: Boolean(flags.cosmetic),
+          network: Boolean(flags.network)
         };
-      } else if (detection.adUnitId) {
-        this.snapshot.adUnitId = detection.adUnitId;
       }
-      let muteChanged = false;
-      try {
-        if (!video.muted) {
-          video.muted = true;
-          muteChanged = true;
-        }
-      } catch {
-      }
-      const expectedRate = this.snapshot.lastAppliedRate ?? this.targetPlaybackRate;
-      let rateChanged = false;
-      let rateError = null;
-      if (video.playbackRate !== expectedRate) {
-        const fallbacks = [8, 4].filter((r) => r < this.targetPlaybackRate);
-        const rateOutcome = setPlaybackRateSafe(video, this.targetPlaybackRate, fallbacks);
-        if (rateOutcome.applied) {
-          this.snapshot.lastAppliedRate = rateOutcome.rate;
-          rateChanged = true;
-        } else {
-          rateError = rateOutcome.error || "playback_rate_failed";
-        }
-      }
-      return {
-        applied: true,
-        changed: muteChanged || rateChanged,
-        muted: Boolean(video.muted),
-        playbackRate: video.playbackRate,
-        ...rateError ? { error: rateError } : {}
-      };
     }
-    /**
-     * Restores the user's pre-ad mute and playbackRate state cleanly.
-     * @returns {{ restored: boolean, previousMuted?: boolean, previousPlaybackRate?: number, rateRestored?: boolean, error?: string }}
-     */
-    restore() {
-      if (!this.snapshot) {
-        return { restored: false };
-      }
-      const { video, previousMuted, previousPlaybackRate } = this.snapshot;
-      this.snapshot = null;
-      let muteError = null;
-      try {
-        if (video && video.muted !== previousMuted) {
-          video.muted = previousMuted;
-        }
-      } catch (err) {
-        muteError = err instanceof Error ? err.message : String(err);
-      }
-      const rateOutcome = setPlaybackRateSafe(video, previousPlaybackRate, [1]);
-      return {
-        restored: true,
-        previousMuted,
-        previousPlaybackRate,
-        rateRestored: rateOutcome.applied,
-        ...muteError || rateOutcome.error ? { error: muteError || rateOutcome.error } : {}
-      };
+    const customExceptionRules = Array.isArray(raw?.customExceptionRules) ? Array.from(new Set(raw.customExceptionRules.map((r) => String(r).trim()).filter(Boolean))) : [];
+    return {
+      allowlistedSites,
+      disabledFeaturesBySite,
+      customExceptionRules
+    };
+  }
+  function validateExceptionRuleText(ruleText) {
+    if (typeof ruleText !== "string" || !ruleText.trim()) {
+      return { valid: false, reason: "empty_exception_rule" };
     }
-  };
+    const parsed = parseFilterList(ruleText.trim());
+    if (parsed.unsupported.length > 0) {
+      return { valid: false, reason: parsed.unsupported[0].reason || "unsupported_syntax" };
+    }
+    if (parsed.networkRules.length === 1 && parsed.cosmeticRules.length === 0) {
+      const rule = parsed.networkRules[0];
+      if (rule.action !== "allow") {
+        return { valid: false, reason: "only_allow_network_exceptions_permitted" };
+      }
+      const dnrRule = toChromeDnrRule(rule, 500, { source: "custom" });
+      const check = validateDnrRule(dnrRule, { allowCoreExclusion: false });
+      if (!check.valid) {
+        return { valid: false, reason: check.reason };
+      }
+      return { valid: true, kind: "network", parsed: rule };
+    }
+    if (parsed.cosmeticRules.length === 1 && parsed.networkRules.length === 0) {
+      const rule = parsed.cosmeticRules[0];
+      if (!rule.isException) {
+        return { valid: false, reason: "only_cosmetic_exceptions_permitted" };
+      }
+      const check = validateCosmeticSelector(rule.selector);
+      if (!check.valid) {
+        return { valid: false, reason: check.reason };
+      }
+      return { valid: true, kind: "cosmetic", parsed: rule };
+    }
+    return { valid: false, reason: "expected_single_exception_rule" };
+  }
+  function isFeatureSuppressedByException(config, hostname, feature) {
+    if (!config || !hostname) return false;
+    const host = String(hostname).trim().toLowerCase();
+    const matchesSite = (entry) => host === entry || host.endsWith(`.${entry}`);
+    if (config.allowlistedSites.some(matchesSite)) {
+      return true;
+    }
+    for (const [site, flags] of Object.entries(config.disabledFeaturesBySite || {})) {
+      if (matchesSite(site) && flags?.[feature]) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function extractCustomCosmeticExceptionsText(config) {
+    const normalized = normalizeExceptionsConfig(config);
+    const lines = [];
+    for (const text of normalized.customExceptionRules) {
+      const res = validateExceptionRuleText(text);
+      if (res.valid && res.kind === "cosmetic") {
+        lines.push(text.trim());
+      }
+    }
+    return lines.join("\n");
+  }
+  async function getExceptionsConfig() {
+    try {
+      if (!isExtensionContextValid() || !chrome.storage?.local) {
+        return normalizeExceptionsConfig(null);
+      }
+      const res = await chrome.storage.local.get(STORAGE_KEYS.EXCEPTIONS);
+      return normalizeExceptionsConfig(res?.[STORAGE_KEYS.EXCEPTIONS] || null);
+    } catch {
+      return normalizeExceptionsConfig(null);
+    }
+  }
 
   // src/content/content.js
   function getVideoDiagnostics() {
@@ -1152,13 +1925,15 @@
       this.playerObserver = null;
       this.playerBootstrapObserver = null;
       this.lastLoggedAdUnitId = null;
-      this.inStreamHandler = new InStreamAdHandler();
+      this.cosmeticManager = new CosmeticManager();
+      this.auxStorageListener = null;
       this.compatibilityManager = new CompatibilityManager({
-        onTrip: () => {
+        onTrip: (issue) => {
           this.lastLoggedAdUnitId = null;
-          this.inStreamHandler.restore();
-          cleanupCosmeticFiltering();
-          this.notifyCompatibilityState(true);
+          if (!this.compatibilityManager.isTierAllowed("cosmetic")) {
+            this.cosmeticManager.cleanup();
+          }
+          this.notifyCompatibilityState(Boolean(issue?.disabledTiers?.network), issue?.disabledTiers);
         }
       });
     }
@@ -1166,11 +1941,16 @@
      * Notifies background worker of compatibility circuit-breaker state changes so DNR
      * rulesets pause/restore safely across the browser session.
      * @param {boolean} tripped
+     * @param {{ cosmetic?: boolean, network?: boolean }} [disabledTiers]
      */
-    notifyCompatibilityState(tripped) {
+    notifyCompatibilityState(tripped, disabledTiers) {
       try {
         if (isExtensionContextValid() && typeof chrome !== "undefined" && typeof chrome.runtime?.sendMessage === "function") {
-          const res = chrome.runtime.sendMessage({ type: "COMPATIBILITY_CIRCUIT_STATE", tripped });
+          const res = chrome.runtime.sendMessage({
+            type: "COMPATIBILITY_CIRCUIT_STATE",
+            tripped,
+            ...disabledTiers ? { disabledTiers } : {}
+          });
           if (res && typeof res.catch === "function") {
             res.catch(() => {
             });
@@ -1206,13 +1986,11 @@
           this.compatibilityManager.reset();
         }
         await this.syncAdBlockingState();
-        await this.evaluateAdState();
         await logDiagnosticEvent(DIAGNOSTIC_EVENTS.SETTINGS_UPDATED, {
           enabled: newSettings.enabled,
           autoResumeEnabled: newSettings.autoResumeEnabled,
           adBlockingEnabled: newSettings.adBlockingEnabled,
           cosmeticFilteringEnabled: newSettings.cosmeticFilteringEnabled,
-          inStreamAdHandlingEnabled: newSettings.inStreamAdHandlingEnabled,
           youtubeEnabled: newSettings.youtubeEnabled
         });
         if (!this.settings.enabled) {
@@ -1220,6 +1998,15 @@
           this.lastLoggedAdUnitId = null;
         }
       });
+      if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+        this.auxStorageListener = (changes, areaName) => {
+          if (areaName !== "local") return;
+          if (changes[STORAGE_KEYS.FILTER_LIST_STATE] || changes[STORAGE_KEYS.EXCEPTIONS]) {
+            this.syncAdBlockingState();
+          }
+        };
+        chrome.storage.onChanged.addListener(this.auxStorageListener);
+      }
       this.setupNavigationListeners();
       this.setupVisibilityTracking();
       this.startObservation();
@@ -1244,35 +2031,24 @@
       document.addEventListener("visibilitychange", this.visibilityListener);
     }
     /**
-     * Restores saved pre-ad playback state synchronously and logs diagnostics if changed.
-     * @param {string} reason
-     * @returns {Promise<boolean>}
-     */
-    restoreInStreamState(reason) {
-      const result = this.inStreamHandler.restore();
-      if (!result.restored) {
-        return Promise.resolve(false);
-      }
-      return logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_RESTORED, {
-        reason,
-        previousMuted: result.previousMuted,
-        previousPlaybackRate: result.previousPlaybackRate
-      }).then(() => true);
-    }
-    /**
-     * Synchronizes cosmetic and in-stream filtering with user settings and CompatibilityManager safety gate.
+     * Synchronizes cosmetic filtering with user settings and CompatibilityManager safety gate.
      * @returns {Promise<boolean>}
      */
     async syncAdBlockingState() {
-      if (!this.compatibilityManager.isFilteringAllowed()) {
-        await this.restoreInStreamState("compatibility_blocked");
-        cleanupCosmeticFiltering();
+      if (!this.compatibilityManager.isTierAllowed("cosmetic")) {
+        this.cosmeticManager.cleanup();
         return false;
       }
-      if (!isFeatureEffective(this.settings, "inStreamAdHandling") && this.inStreamHandler.isActive()) {
-        await this.restoreInStreamState("feature_disabled");
-      }
-      return syncCosmeticFiltering(this.settings);
+      const hostname = typeof window !== "undefined" ? window.location?.hostname || "" : "";
+      const [listState, exceptions] = await Promise.all([
+        getFilterListState(),
+        getExceptionsConfig()
+      ]);
+      const cosmeticListEnabled = isBundledListEnabled(listState, "youtube_cosmetic");
+      const suppressedByException = isFeatureSuppressedByException(exceptions, hostname, "cosmetic");
+      this.cosmeticManager.setRules(extractCustomCosmeticExceptionsText(exceptions));
+      const effectiveSettings = this.settings && (!cosmeticListEnabled || suppressedByException) ? { ...this.settings, cosmeticFilteringEnabled: false } : this.settings;
+      return this.cosmeticManager.sync(effectiveSettings, hostname);
     }
     /**
      * Handles YouTube SPA navigation resets and player observer recovery.
@@ -1285,10 +2061,8 @@
       }
       this.deduplicator.reset();
       this.lastLoggedAdUnitId = null;
-      const restorePromise = this.restoreInStreamState(`navigation:${eventName}`);
       this.checkPlayerHealth();
       this.compatibilityManager.attachScopedErrorObserver();
-      await restorePromise;
       const recovered = await this.compatibilityManager.handleNavigation();
       if (recovered) {
         this.notifyCompatibilityState(false);
@@ -1609,7 +2383,6 @@
           this.playerObserver.disconnect();
           this.playerObserver = null;
         }
-        this.inStreamHandler.restore();
         this.observedPlayer = null;
         this.lastLoggedAdUnitId = null;
         this.startPlayerObservation();
@@ -1693,19 +2466,14 @@
         return;
       }
       if (!isFeatureEffective(this.settings, "adBlocking")) {
-        await this.restoreInStreamState("ad_blocking_disabled");
         return;
       }
       const compat = await this.compatibilityManager.evaluate();
       if (compat.tripped) {
-        await this.restoreInStreamState("compatibility_tripped");
         return;
       }
       const detection = detectAdState();
       if (detection.state === "not_found") {
-        if (this.inStreamHandler.isActive()) {
-          await this.restoreInStreamState("ad_ended");
-        }
         if (this.lastLoggedAdUnitId) {
           const prevUnitId = this.lastLoggedAdUnitId;
           this.lastLoggedAdUnitId = null;
@@ -1714,37 +2482,15 @@
         return;
       }
       if (detection.state === "ambiguous") {
-        if (this.inStreamHandler.isActive()) {
-          await this.restoreInStreamState("ambiguous_ad_state");
-        }
         await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_AMBIGUOUS_STATE_IGNORED, {
           reason: detection.reason,
           details: detection.details
         });
         return;
       }
-      if (detection.state === "ad_playing") {
-        if (detection.adUnitId && this.lastLoggedAdUnitId !== detection.adUnitId) {
-          this.lastLoggedAdUnitId = detection.adUnitId;
-          await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId: detection.adUnitId });
-        }
-        if (isFeatureEffective(this.settings, "inStreamAdHandling")) {
-          const outcome = this.inStreamHandler.apply(detection.playerElement, detection);
-          if (outcome.error) {
-            await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_ERROR, {
-              adUnitId: detection.adUnitId,
-              error: outcome.error
-            });
-          } else if (outcome.applied && outcome.changed) {
-            await logDiagnosticEvent(DIAGNOSTIC_EVENTS.IN_STREAM_AD_HANDLED, {
-              adUnitId: detection.adUnitId,
-              muted: outcome.muted,
-              playbackRate: outcome.playbackRate
-            });
-          }
-        } else if (this.inStreamHandler.isActive()) {
-          await this.restoreInStreamState("in_stream_disabled");
-        }
+      if (detection.state === "ad_playing" && detection.adUnitId && this.lastLoggedAdUnitId !== detection.adUnitId) {
+        this.lastLoggedAdUnitId = detection.adUnitId;
+        await logDiagnosticEvent(DIAGNOSTIC_EVENTS.AD_DETECTED, { adUnitId: detection.adUnitId });
       }
     }
     /**
@@ -1769,9 +2515,13 @@
       }
       this.observedPlayer = null;
       this.lastLoggedAdUnitId = null;
-      this.inStreamHandler.restore();
       this.compatibilityManager.destroy();
+      this.cosmeticManager.cleanup();
       cleanupCosmeticFiltering();
+      if (this.auxStorageListener && typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.removeListener(this.auxStorageListener);
+        this.auxStorageListener = null;
+      }
       if (this.debounceTimer) {
         clearTimeout(this.debounceTimer);
         this.debounceTimer = null;

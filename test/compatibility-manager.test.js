@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { CompatibilityManager, detectCompatibilityIssue } from '../src/content/ad-blocker/compatibility-manager.js';
+import {
+  validateExceptionRuleText,
+  setSiteAllowlisted,
+  setFeatureExceptionForSite,
+  addCustomExceptionRule,
+  compileCustomNetworkExceptions,
+  getExceptionsConfig,
+} from '../src/content/ad-blocker/exception-manager.js';
 import { YouTubeAutoResumeCoordinator } from '../src/content/content.js';
 import { CSS_CLASSES, LIMITS } from '../src/common/constants.js';
 import { getDiagnosticLogs, clearDiagnosticLogs, updateCachedSettings } from '../src/common/logger.js';
@@ -71,7 +79,7 @@ describe('compatibility-manager.js - Phase 3 Playback Safety & Circuit Breaker',
       expect(res.type).toBe('enforcement_warning');
     });
 
-    it('detects visible playability errors and player error screens', () => {
+    it('detects visible playability errors, player error screens, and fatal <video> MediaError', () => {
       const playability = document.createElement('yt-playability-error-supported-renderers');
       playability.style.display = 'block';
       document.body.appendChild(playability);
@@ -79,6 +87,20 @@ describe('compatibility-manager.js - Phase 3 Playback Safety & Circuit Breaker',
       const res = detectCompatibilityIssue();
       expect(res.detected).toBe(true);
       expect(res.type).toBe('playability_error');
+
+      playability.remove();
+
+      const player = document.createElement('div');
+      player.id = 'movie_player';
+      const video = document.createElement('video');
+      Object.defineProperty(video, 'error', { value: { code: 4 } });
+      player.appendChild(video);
+      document.body.appendChild(player);
+
+      const mediaErrRes = detectCompatibilityIssue();
+      expect(mediaErrRes.detected).toBe(true);
+      expect(mediaErrRes.type).toBe('playback_media_error');
+      expect(mediaErrRes.mediaErrorCode).toBe(4);
     });
   });
 
@@ -94,6 +116,9 @@ describe('compatibility-manager.js - Phase 3 Playback Safety & Circuit Breaker',
       const first = await manager.evaluate();
       expect(first.tripped).toBe(true);
       expect(manager.isFilteringAllowed()).toBe(false);
+      // Selective rollback: enforcement disables cosmetic first while preserving safe network tier
+      expect(manager.isTierAllowed('cosmetic')).toBe(false);
+      expect(manager.isTierAllowed('network')).toBe(true);
       expect(onTrip).toHaveBeenCalledTimes(1);
 
       // Re-evaluating while tripped must not trigger duplicate loops
@@ -101,10 +126,23 @@ describe('compatibility-manager.js - Phase 3 Playback Safety & Circuit Breaker',
       expect(second.tripped).toBe(true);
       expect(onTrip).toHaveBeenCalledTimes(1);
 
+      // Persisting warning across SPA navigation escalates rollback to network tier cleanly
+      await manager.handleNavigation();
+      expect(manager.isTierAllowed('cosmetic')).toBe(false);
+      expect(manager.isTierAllowed('network')).toBe(false);
+
       const logs = await getDiagnosticLogs();
       const eventNames = logs.map((l) => l.event);
       expect(eventNames).toContain('ad_compatibility_warning_detected');
       expect(eventNames).toContain('ad_circuit_breaker_triggered');
+    });
+
+    it('immediately rolls back both tiers on navigation or playability fault', async () => {
+      const manager = new CompatibilityManager({ maxTrips: 3 });
+      const navFault = await manager.reportNavigationFault('watch_player_missing');
+      expect(navFault.tripped).toBe(true);
+      expect(manager.isTierAllowed('cosmetic')).toBe(false);
+      expect(manager.isTierAllowed('network')).toBe(false);
     });
 
     it('recovers across SPA navigation once warning clears until maxTrips causes sticky lock', async () => {
@@ -198,6 +236,43 @@ describe('compatibility-manager.js - Phase 3 Playback Safety & Circuit Breaker',
 
       expect(LIMITS.COMPATIBILITY_MAX_TRIPS).toBe(3);
       coordinator.destroy();
+    });
+
+    it('supports per-feature/site allowlisting and custom @@ / #@# exceptions cleanly without disturbing Auto Resume', async () => {
+      expect(validateExceptionRuleText('||blocked.example.com^').valid).toBe(false);
+      expect(validateExceptionRuleText('youtube.com##+js(abort)').valid).toBe(false);
+      expect(validateExceptionRuleText('@@||safe-partner.example.com^$domain=youtube.com').valid).toBe(true);
+      expect(validateExceptionRuleText('youtube.com#@#ytd-promoted-video-renderer').valid).toBe(true);
+
+      await addCustomExceptionRule('@@||safe-partner.example.com^$domain=youtube.com');
+      await addCustomExceptionRule('#@#ytd-promoted-video-renderer');
+
+      const config = await getExceptionsConfig();
+      expect(compileCustomNetworkExceptions(config)).toHaveLength(1);
+
+      const promo = document.createElement('ytd-promoted-video-renderer');
+      document.body.appendChild(promo);
+
+      const coordinator = new YouTubeAutoResumeCoordinator();
+      try {
+        await coordinator.init();
+
+        // Custom #@# exception exempts matching element cleanly
+        expect(document.documentElement.classList.contains(CSS_CLASSES.COSMETIC_ACTIVE)).toBe(true);
+        expect(promo.getAttribute('data-ytar-excepted')).toBe('true');
+
+        // Per-feature site exception disables cosmetic tier while leaving Auto Resume untouched
+        await setFeatureExceptionForSite('localhost', 'cosmetic', true);
+        await coordinator.syncAdBlockingState();
+        expect(document.documentElement.classList.contains(CSS_CLASSES.COSMETIC_ACTIVE)).toBe(false);
+
+        // Site allowlist suppresses all ad tiers cleanly
+        await setSiteAllowlisted('www.youtube.com', true);
+        const updatedConfig = await getExceptionsConfig();
+        expect(updatedConfig.allowlistedSites).toContain('www.youtube.com');
+      } finally {
+        coordinator.destroy();
+      }
     });
   });
 });

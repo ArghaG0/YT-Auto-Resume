@@ -1,0 +1,13 @@
+! Version: 1.0.0
+! List: YouTube Validated Promoted Card Hiding (Plain CSS Subset)
+! Quarantined slot/wrapper selectors (#player-ads, #ad-slot, ytd-ad-slot-renderer,
+! #masthead-ad, ytd-rich-top-banner-renderer, companion slots, player overlays)
+! are intentionally excluded pending isolated live-Chrome soak validation.
+
+youtube.com##ytd-banner-promo-renderer
+youtube.com##ytd-promoted-sparkles-web-renderer
+youtube.com##ytd-promoted-sparkles-text-search-renderer
+youtube.com##ytd-promoted-video-renderer
+youtube.com##ytd-search-pyv-renderer
+youtube.com##ytd-in-feed-ad-layout-renderer
+youtube.com##ytd-display-ad-renderer

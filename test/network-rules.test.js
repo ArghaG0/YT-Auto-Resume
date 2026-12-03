@@ -7,16 +7,20 @@ import {
   syncNetworkRuleset,
   setCompatibilityRollbackState,
 } from '../src/background/background.js';
+import { syncStaticRulesets, updateDynamicExceptionRules } from '../src/background/dnr-manager.js';
+import { validateDnrRuleset } from '../src/core/filter-engine/validator.js';
+import { resolveWinningDnrRule, PRIORITY_TIERS } from '../src/core/filter-engine/prioritizer.js';
 import { DNR_RULESETS } from '../src/common/constants.js';
 import { updateCachedSettings, clearDiagnosticLogs, getDiagnosticLogs } from '../src/common/logger.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const rulesPath = path.resolve(__dirname, '../src/rules/ad-blocking-rules.json');
+const coreRulesPath = path.resolve(__dirname, '../src/rules/core-exclusions.json');
+const networkAdsPath = path.resolve(__dirname, '../src/rules/network-ads.json');
 const manifestPath = path.resolve(__dirname, '../src/manifest.json');
 
 /**
- * Simple DNR `||domain/path` matcher approximating Chromium's urlFilter anchor rules.
+ * Approximates Chrome DNR `||domain^` and `||domain/path` URL anchor matching cleanly.
  * @param {string} urlFilter
  * @param {string} urlStr
  * @returns {boolean}
@@ -25,9 +29,8 @@ function matchesDnrUrlFilter(urlFilter, urlStr) {
   const url = new URL(urlStr);
   const fullHostAndPath = `${url.hostname}${url.pathname}${url.search}`;
   if (urlFilter.startsWith('||')) {
-    const pattern = urlFilter.slice(2);
-    // Match exact host or subdomain boundary
-    const [patternHost, ...patternPathParts] = pattern.split('/');
+    const clean = urlFilter.slice(2).replace(/\^$/, '');
+    const [patternHost, ...patternPathParts] = clean.split('/');
     const hostMatches = url.hostname === patternHost || url.hostname.endsWith(`.${patternHost}`);
     if (!hostMatches) return false;
     if (patternPathParts.length === 0) return true;
@@ -46,98 +49,122 @@ function matchesInitiator(condition, initiatorHost) {
   return isIncluded && !isExcluded;
 }
 
-describe('Phase 4 DNR Ruleset & Service Worker Sync', () => {
-  const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+function findMatchingRules(allRules, urlStr, initiatorHost = 'www.youtube.com') {
+  return allRules.filter(
+    (r) => matchesDnrUrlFilter(r.condition.urlFilter, urlStr) && matchesInitiator(r.condition, initiatorHost)
+  );
+}
 
-  describe('ad-blocking-rules.json Schema & Safety Boundaries', () => {
-    it('validates manifest DNR permission, static ruleset registration, and service worker path', () => {
+describe('Phase 3 DNR Rulesets, Priority Protections & dnr-manager.js', () => {
+  const coreRules = JSON.parse(fs.readFileSync(coreRulesPath, 'utf8'));
+  const networkRules = JSON.parse(fs.readFileSync(networkAdsPath, 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const combinedRules = [...coreRules, ...networkRules];
+
+  describe('Manifest & Compiled Ruleset Validation', () => {
+    it('registers core_exclusions (enabled) and network_ads (opt-in) without unrequired scripting/alarms permissions', () => {
       expect(manifest.permissions).toContain('declarativeNetRequest');
+      expect(manifest.permissions).not.toContain('scripting');
+      expect(manifest.permissions).not.toContain('alarms');
       expect(manifest.background?.service_worker).toBe('background/background.bundle.js');
 
       const registered = manifest.declarative_net_request?.rule_resources || [];
-      const adRuleset = registered.find((r) => r.id === DNR_RULESETS.AD_BLOCKING);
-      expect(adRuleset).toBeDefined();
-      expect(adRuleset.path).toBe('rules/ad-blocking-rules.json');
-      expect(adRuleset.enabled).toBe(false); // Opt-in default matches DEFAULT_SETTINGS.enabled = false
+      const coreRes = registered.find((r) => r.id === DNR_RULESETS.CORE_EXCLUSIONS);
+      const netRes = registered.find((r) => r.id === DNR_RULESETS.NETWORK_ADS);
+
+      expect(coreRes).toEqual({
+        id: 'core_exclusions',
+        enabled: true,
+        path: 'rules/core-exclusions.json',
+      });
+      expect(netRes).toEqual({
+        id: 'network_ads',
+        enabled: false,
+        path: 'rules/network-ads.json',
+      });
     });
 
-    it('uses valid unique integer rule IDs, block actions, and YouTube initiator scoping', () => {
-      const ids = new Set();
-      expect(Array.isArray(rules)).toBe(true);
-      expect(rules.length).toBeGreaterThanOrEqual(5);
+    it('passes core filter-engine validation and enforces Priority 1000 exclusions vs <=49 ad blocks', () => {
+      const coreValidation = validateDnrRuleset(coreRules, { pool: 'static', allowCoreExclusions: true });
+      expect(coreValidation.valid).toBe(true);
+      expect(coreRules.every((r) => r.priority === PRIORITY_TIERS.CORE_EXCLUSION_PRIORITY && r.action.type === 'allow')).toBe(true);
 
-      for (const rule of rules) {
-        expect(Number.isInteger(rule.id)).toBe(true);
-        expect(rule.id).toBeGreaterThan(0);
-        expect(ids.has(rule.id)).toBe(false);
-        ids.add(rule.id);
-
-        expect(rule.action).toEqual({ type: 'block' });
-        expect(rule.condition.initiatorDomains).toEqual(['youtube.com']);
-        expect(rule.condition.excludedInitiatorDomains).toContain('music.youtube.com');
-        expect(Array.isArray(rule.condition.resourceTypes)).toBe(true);
-        expect(rule.condition.resourceTypes.length).toBeGreaterThan(0);
-      }
+      const netValidation = validateDnrRuleset(networkRules, { pool: 'static', allowCoreExclusions: false });
+      expect(netValidation.valid).toBe(true);
+      expect(networkRules.every((r) => r.priority <= PRIORITY_TIERS.SCOPED_BLOCK_MAX && r.action.type === 'block')).toBe(true);
     });
 
-    it('blocks targeted YouTube ad beacons and third-party ad networks initiated from www.youtube.com', () => {
+    it('blocks targeted 3P ad networks and safe 1P beacons from www.youtube.com', () => {
       const adUrls = [
         'https://googleads.g.doubleclick.net/pagead/ads?client=ca-pub-test',
         'https://static.doubleclick.net/instream/ad_status.js',
         'https://ad.doubleclick.net/ddm/activity/test',
+        'https://stats.g.doubleclick.net/pcs/view',
         'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js',
+        'https://tpc.googlesyndication.com/simgad/123',
+        'https://adservice.google.com/adsid/integrator.js',
+        'https://www.googleadservices.com/pagead/conversion.js',
+        'https://s0.2mdn.net/ads/richmedia/studio/creative.js',
         'https://www.youtube.com/pagead/interaction/?ai=abc',
         'https://www.youtube.com/api/stats/ads?adformat=2_2_1',
+        'https://www.youtube.com/ptracking?html5=1',
       ];
 
       for (const url of adUrls) {
-        const matched = rules.some(
-          (r) => matchesDnrUrlFilter(r.condition.urlFilter, url) && matchesInitiator(r.condition, 'www.youtube.com')
-        );
-        expect(matched).toBe(true);
+        const winner = resolveWinningDnrRule(findMatchingRules(combinedRules, url, 'www.youtube.com'));
+        expect(winner).not.toBeNull();
+        expect(winner.action.type).toBe('block');
       }
     });
 
-    it('NEVER blocks legitimate googlevideo.com streams, InnerTube player/next APIs, or watch pages', () => {
-      const protectedUrls = [
+    it('guarantees Priority-1000 allow wins for core YouTube playback, APIs, auth, and leaves watch/assets untouched', () => {
+      const protectedCoreUrls = [
         'https://rr1---sn-4g5ednsd.googlevideo.com/videoplayback?expire=1735000000&id=o-test&itag=137',
         'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
         'https://www.youtube.com/youtubei/v1/next?prettyPrint=false',
+        'https://www.youtube.com/youtubei/v1/browse?prettyPrint=false',
+        'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+        'https://accounts.google.com/ServiceLogin?service=youtube',
+      ];
+
+      for (const url of protectedCoreUrls) {
+        const winner = resolveWinningDnrRule(findMatchingRules(combinedRules, url, 'www.youtube.com'));
+        expect(winner).not.toBeNull();
+        expect(winner.action.type).toBe('allow');
+        expect(winner.priority).toBe(PRIORITY_TIERS.CORE_EXCLUSION_PRIORITY);
+      }
+
+      const regularContentUrls = [
         'https://www.youtube.com/api/stats/watchtime?ns=yt&docid=abc',
         'https://www.youtube.com/api/stats/playback?ns=yt&docid=abc',
         'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
         'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
       ];
 
-      for (const url of protectedUrls) {
-        const matched = rules.some(
-          (r) => matchesDnrUrlFilter(r.condition.urlFilter, url) && matchesInitiator(r.condition, 'www.youtube.com')
-        );
-        expect(matched).toBe(false);
+      for (const url of regularContentUrls) {
+        const matches = findMatchingRules(networkRules, url, 'www.youtube.com');
+        expect(matches).toHaveLength(0);
       }
     });
 
     it('respects initiator exclusions for music.youtube.com and non-YouTube origins', () => {
       const adUrl = 'https://googleads.g.doubleclick.net/pagead/ads';
-      expect(
-        rules.some((r) => matchesDnrUrlFilter(r.condition.urlFilter, adUrl) && matchesInitiator(r.condition, 'music.youtube.com'))
-      ).toBe(false);
-      expect(
-        rules.some((r) => matchesDnrUrlFilter(r.condition.urlFilter, adUrl) && matchesInitiator(r.condition, 'example.com'))
-      ).toBe(false);
+      expect(findMatchingRules(networkRules, adUrl, 'music.youtube.com')).toHaveLength(0);
+      expect(findMatchingRules(networkRules, adUrl, 'example.com')).toHaveLength(0);
     });
   });
 
-  describe('background.js - Service Worker Ruleset Synchronization', () => {
+  describe('dnr-manager.js & background.js - Ruleset Sync & Dynamic Exception Guards', () => {
     let mockStorage = {};
     let mockSessionStorage = {};
     let enabledRulesets = [];
+    let dynamicRules = [];
 
     beforeEach(async () => {
       mockStorage = {};
       mockSessionStorage = {};
-      enabledRulesets = [];
+      enabledRulesets = [DNR_RULESETS.CORE_EXCLUSIONS];
+      dynamicRules = [];
       updateCachedSettings(null);
       await setCompatibilityRollbackState(false);
 
@@ -165,46 +192,28 @@ describe('Phase 4 DNR Ruleset & Service Worker Sync', () => {
               if (!enabledRulesets.includes(id)) enabledRulesets.push(id);
             }
           }),
+          getDynamicRules: vi.fn(async () => [...dynamicRules]),
+          updateDynamicRules: vi.fn(async ({ removeRuleIds = [], addRules = [] }) => {
+            dynamicRules = dynamicRules.filter((r) => !removeRuleIds.includes(r.id));
+            dynamicRules.push(...addRules);
+          }),
         },
       };
       await clearDiagnosticLogs();
     });
 
-    it('computes shouldEnableNetworkRuleset independently of Auto Resume', () => {
-      expect(shouldEnableNetworkRuleset({
-        enabled: true,
-        autoResumeEnabled: false,
-        adBlockingEnabled: true,
-        networkFilteringEnabled: true,
-        youtubeEnabled: true,
-      })).toBe(true);
+    it('keeps core_exclusions enabled unconditionally while syncing network_ads from settings', async () => {
+      // Simulate core_exclusions accidentally disabled -> sync restores it immediately
+      enabledRulesets = [];
+      let res = await syncStaticRulesets({ settings: null, compatRollback: false });
+      expect(res.coreExclusionsEnabled).toBe(true);
+      expect(enabledRulesets).toContain(DNR_RULESETS.CORE_EXCLUSIONS);
+      expect(enabledRulesets).not.toContain(DNR_RULESETS.NETWORK_ADS);
 
-      expect(shouldEnableNetworkRuleset({
-        enabled: true,
-        autoResumeEnabled: true,
-        adBlockingEnabled: true,
-        networkFilteringEnabled: false,
-        youtubeEnabled: true,
-      })).toBe(false);
-
-      expect(shouldEnableNetworkRuleset({
-        enabled: false,
-        adBlockingEnabled: true,
-        networkFilteringEnabled: true,
-        youtubeEnabled: true,
-      })).toBe(false);
-    });
-
-    it('keeps ruleset disabled under default settings and enables it once activated', async () => {
-      // Initially storage is empty -> default enabled: false
-      let result = await syncNetworkRuleset();
-      expect(result.enabled).toBe(false);
-      expect(enabledRulesets).toEqual([]);
-
-      // Enable settings -> syncs and enables ruleset + logs event
+      // Enable settings -> enables network_ads cleanly + logs sync
       mockStorage.yt_auto_resume_settings = {
         enabled: true,
-        autoResumeEnabled: true,
+        autoResumeEnabled: false,
         adBlockingEnabled: true,
         cosmeticFilteringEnabled: true,
         networkFilteringEnabled: true,
@@ -213,20 +222,21 @@ describe('Phase 4 DNR Ruleset & Service Worker Sync', () => {
         diagnosticsEnabled: true,
       };
 
-      result = await syncNetworkRuleset();
-      expect(result).toEqual({ enabled: true, updated: true });
-      expect(enabledRulesets).toEqual([DNR_RULESETS.AD_BLOCKING]);
+      expect(shouldEnableNetworkRuleset(mockStorage.yt_auto_resume_settings)).toBe(true);
+      res = await syncNetworkRuleset();
+      expect(res).toEqual({ enabled: true, updated: true, coreExclusionsEnabled: true });
+      expect(enabledRulesets).toEqual([DNR_RULESETS.CORE_EXCLUSIONS, DNR_RULESETS.NETWORK_ADS]);
 
       const logs = await getDiagnosticLogs();
       expect(logs.some((l) => l.event === 'network_ruleset_synced')).toBe(true);
 
-      // Re-syncing without change avoids redundant updateEnabledRulesets call
+      // Second no-op sync avoids duplicate IPC calls
       const second = await syncNetworkRuleset();
-      expect(second).toEqual({ enabled: true, updated: false });
-      expect(chrome.declarativeNetRequest.updateEnabledRulesets).toHaveBeenCalledTimes(1);
+      expect(second).toEqual({ enabled: true, updated: false, coreExclusionsEnabled: true });
+      expect(chrome.declarativeNetRequest.updateEnabledRulesets).toHaveBeenCalledTimes(2);
     });
 
-    it('pauses ruleset temporarily when compatibility rollback is active and restores when cleared', async () => {
+    it('disables network_ads during compatibility rollback while preserving core_exclusions', async () => {
       mockStorage.yt_auto_resume_settings = {
         enabled: true,
         adBlockingEnabled: true,
@@ -234,19 +244,46 @@ describe('Phase 4 DNR Ruleset & Service Worker Sync', () => {
         youtubeEnabled: true,
       };
       await syncNetworkRuleset();
-      expect(enabledRulesets).toEqual([DNR_RULESETS.AD_BLOCKING]);
+      expect(enabledRulesets).toContain(DNR_RULESETS.NETWORK_ADS);
 
-      // Compatibility Manager trips circuit breaker
       await setCompatibilityRollbackState(true);
       let res = await syncNetworkRuleset();
-      expect(res).toEqual({ enabled: false, updated: true });
-      expect(enabledRulesets).toEqual([]);
+      expect(res).toEqual({ enabled: false, updated: true, coreExclusionsEnabled: true });
+      expect(enabledRulesets).toEqual([DNR_RULESETS.CORE_EXCLUSIONS]);
 
-      // Recovery re-enables ruleset cleanly
       await setCompatibilityRollbackState(false);
       res = await syncNetworkRuleset();
-      expect(res).toEqual({ enabled: true, updated: true });
-      expect(enabledRulesets).toEqual([DNR_RULESETS.AD_BLOCKING]);
+      expect(res).toEqual({ enabled: true, updated: true, coreExclusionsEnabled: true });
+      expect(enabledRulesets).toContain(DNR_RULESETS.NETWORK_ADS);
+    });
+
+    it('validates dynamic exception rules: accepts safe allow rules and rejects block or priority>=1000 rules', async () => {
+      const outcome = await updateDynamicExceptionRules([
+        {
+          id: 500,
+          priority: 150,
+          action: { type: 'allow' },
+          condition: { urlFilter: '||safe-partner.example.com^', initiatorDomains: ['youtube.com'] },
+        },
+        {
+          id: 501,
+          priority: 20,
+          action: { type: 'block' },
+          condition: { urlFilter: '||googlevideo.com/videoplayback' },
+        },
+        {
+          id: 502,
+          priority: 1000,
+          action: { type: 'allow' },
+          condition: { urlFilter: '||override-core.example.com^' },
+        },
+      ]);
+
+      expect(outcome.applied).toBe(true);
+      expect(outcome.ruleCount).toBe(1);
+      expect(outcome.rejected).toHaveLength(2);
+      expect(dynamicRules).toHaveLength(1);
+      expect(dynamicRules[0].id).toBe(500);
     });
   });
 });
