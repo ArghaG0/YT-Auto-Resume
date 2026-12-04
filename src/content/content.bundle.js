@@ -227,14 +227,22 @@
   }
 
   // src/common/visibility.js
-  function checkVisualVisibility(element) {
+  function isDocumentHidden() {
+    return typeof document !== "undefined" && (document.hidden === true || document.visibilityState === "hidden");
+  }
+  function checkVisualVisibility(element, options = {}) {
     if (!element || !element.isConnected) {
       return { isVisible: false, reason: "not_connected" };
     }
+    const deferredOverlayElement = options?.deferredOverlayElement || null;
+    const allowDeferredOverlay = Boolean(
+      deferredOverlayElement && isDocumentHidden() && deferredOverlayElement.isConnected && deferredOverlayElement.getAttribute?.("aria-hidden") !== "true"
+    );
     let current = element;
     while (current && current.nodeType === 1) {
       if (current.style) {
-        if (current.style.display === "none") {
+        const isDeferredCurrent = allowDeferredOverlay && current === deferredOverlayElement;
+        if (current.style.display === "none" && !isDeferredCurrent) {
           return {
             isVisible: false,
             reason: current === element ? "inline_display_none" : "ancestor_inline_display_none",
@@ -253,20 +261,22 @@
     }
     if (typeof window !== "undefined" && window.getComputedStyle) {
       const computed = window.getComputedStyle(element);
-      if (computed.display === "none") {
+      const isDeferredSelf = allowDeferredOverlay && element === deferredOverlayElement;
+      if (computed.display === "none" && !isDeferredSelf) {
         return { isVisible: false, reason: "computed_display_none" };
       }
       if (computed.visibility === "hidden" || computed.visibility === "collapse") {
         return { isVisible: false, reason: "computed_visibility_hidden" };
       }
       const opacity = parseFloat(computed.opacity);
-      if (!Number.isNaN(opacity) && opacity === 0) {
+      if (!Number.isNaN(opacity) && opacity === 0 && !isDeferredSelf) {
         return { isVisible: false, reason: "opacity_zero" };
       }
       let ancestor = element.parentElement;
       while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
         const ancestorComputed = window.getComputedStyle(ancestor);
-        if (ancestorComputed.display === "none") {
+        const isDeferredAncestor = allowDeferredOverlay && ancestor === deferredOverlayElement;
+        if (ancestorComputed.display === "none" && !isDeferredAncestor) {
           return {
             isVisible: false,
             reason: "ancestor_computed_display_none",
@@ -281,7 +291,7 @@
           };
         }
         const ancestorOpacity = parseFloat(ancestorComputed.opacity);
-        if (!Number.isNaN(ancestorOpacity) && ancestorOpacity === 0) {
+        if (!Number.isNaN(ancestorOpacity) && ancestorOpacity === 0 && !isDeferredAncestor) {
           return {
             isVisible: false,
             reason: "ancestor_opacity_zero",
@@ -291,7 +301,7 @@
         ancestor = ancestor.parentElement;
       }
     }
-    if (typeof element.getBoundingClientRect === "function") {
+    if (typeof element.getBoundingClientRect === "function" && !allowDeferredOverlay) {
       const rect = element.getBoundingClientRect();
       const hasLayoutEngine = typeof document !== "undefined" && (document.body && (document.body.getBoundingClientRect?.().width > 0 || document.body.clientWidth > 0) || document.documentElement && (document.documentElement.getBoundingClientRect?.().width > 0 || document.documentElement.clientWidth > 0));
       if (hasLayoutEngine && rect.width === 0 && rect.height === 0) {
@@ -304,8 +314,8 @@
     }
     return { isVisible: true };
   }
-  function isElementVisible(element) {
-    return checkVisualVisibility(element).isVisible;
+  function isElementVisible(element, options = {}) {
+    return checkVisualVisibility(element, options).isVisible;
   }
 
   // src/content/auto-resume/detector.js
@@ -429,8 +439,11 @@
     }
     const dialogText = (confirmRenderer.textContent || "").toLowerCase().trim();
     const textSnippet = dialogText.slice(0, 120);
-    const parentDialog = confirmRenderer.closest(SELECTORS.PAPER_DIALOG) || confirmRenderer;
-    const parentVisibility = checkVisualVisibility(parentDialog);
+    const paperDialog = confirmRenderer.closest(SELECTORS.PAPER_DIALOG);
+    const parentDialog = paperDialog || confirmRenderer;
+    const deferredOverlayElement = isDocumentHidden() && paperDialog && paperDialog.getAttribute("aria-hidden") !== "true" ? paperDialog : null;
+    const visibilityOptions = deferredOverlayElement ? { deferredOverlayElement } : void 0;
+    const parentVisibility = checkVisualVisibility(parentDialog, visibilityOptions);
     if (!parentVisibility.isVisible) {
       const computed = typeof window !== "undefined" && window.getComputedStyle ? window.getComputedStyle(parentDialog) : null;
       const rect = typeof parentDialog.getBoundingClientRect === "function" ? parentDialog.getBoundingClientRect() : null;
@@ -469,7 +482,7 @@
         textSnippet
       };
     }
-    const btnVisibility = checkVisualVisibility(confirmBtn);
+    const btnVisibility = checkVisualVisibility(confirmBtn, visibilityOptions);
     if (!btnVisibility.isVisible) {
       const computedBtn = typeof window !== "undefined" && window.getComputedStyle ? window.getComputedStyle(confirmBtn) : null;
       const rectBtn = typeof confirmBtn.getBoundingClientRect === "function" ? confirmBtn.getBoundingClientRect() : null;
@@ -515,7 +528,8 @@
     return {
       status: "confirmed",
       promptElement: confirmRenderer,
-      textSnippet
+      textSnippet,
+      deferredInBackground: Boolean(deferredOverlayElement)
     };
   }
 
@@ -530,7 +544,7 @@
     const text = (element.textContent || "").toLowerCase().trim();
     return CANCEL_TERMS.some((term) => ariaLabel === term || text === term);
   }
-  function resolveClickableButton(element, depth = 0, maxDepth = LIMITS.SHADOW_MAX_DEPTH) {
+  function resolveClickableButton(element, depth = 0, maxDepth = LIMITS.SHADOW_MAX_DEPTH, visibilityOptions = void 0) {
     if (!element || depth > maxDepth) return null;
     if (isCancelElement(element)) return null;
     const tagName = element.tagName ? element.tagName.toLowerCase() : "";
@@ -538,47 +552,49 @@
     const isDirectInteractive = tagName === "button" || role === "button";
     if (isDirectInteractive) {
       const isDisabled = element.disabled || element.getAttribute("aria-disabled") === "true";
-      if (isElementVisible(element) && !isDisabled && !isCancelElement(element)) {
+      if (checkVisualVisibility(element, visibilityOptions).isVisible && !isDisabled && !isCancelElement(element)) {
         return element;
       }
       return null;
     }
     if (element.shadowRoot) {
       const shadowNativeBtn = element.shadowRoot.querySelector(SELECTORS.NATIVE_BUTTON);
-      if (shadowNativeBtn && isElementVisible(shadowNativeBtn) && !shadowNativeBtn.disabled && !isCancelElement(shadowNativeBtn)) {
+      if (shadowNativeBtn && checkVisualVisibility(shadowNativeBtn, visibilityOptions).isVisible && !shadowNativeBtn.disabled && !isCancelElement(shadowNativeBtn)) {
         return shadowNativeBtn;
       }
       const shadowRoleBtn = element.shadowRoot.querySelector('[role="button"]');
-      if (shadowRoleBtn && isElementVisible(shadowRoleBtn) && shadowRoleBtn.getAttribute("aria-disabled") !== "true" && !isCancelElement(shadowRoleBtn)) {
+      if (shadowRoleBtn && checkVisualVisibility(shadowRoleBtn, visibilityOptions).isVisible && shadowRoleBtn.getAttribute("aria-disabled") !== "true" && !isCancelElement(shadowRoleBtn)) {
         return shadowRoleBtn;
       }
       const shadowChildren = element.shadowRoot.children || [];
       for (const child of shadowChildren) {
-        const resolved = resolveClickableButton(child, depth + 1, maxDepth);
+        const resolved = resolveClickableButton(child, depth + 1, maxDepth, visibilityOptions);
         if (resolved && !isCancelElement(resolved)) return resolved;
       }
     }
     const directNativeBtn = element.querySelector(SELECTORS.NATIVE_BUTTON);
-    if (directNativeBtn && isElementVisible(directNativeBtn) && !directNativeBtn.disabled && !isCancelElement(directNativeBtn)) {
+    if (directNativeBtn && checkVisualVisibility(directNativeBtn, visibilityOptions).isVisible && !directNativeBtn.disabled && !isCancelElement(directNativeBtn)) {
       return directNativeBtn;
     }
     const directRoleBtn = element.querySelector('[role="button"]');
-    if (directRoleBtn && isElementVisible(directRoleBtn) && directRoleBtn.getAttribute("aria-disabled") !== "true" && !isCancelElement(directRoleBtn)) {
+    if (directRoleBtn && checkVisualVisibility(directRoleBtn, visibilityOptions).isVisible && directRoleBtn.getAttribute("aria-disabled") !== "true" && !isCancelElement(directRoleBtn)) {
       return directRoleBtn;
     }
     const children = element.children || [];
     for (const child of children) {
-      const resolved = resolveClickableButton(child, depth + 1, maxDepth);
+      const resolved = resolveClickableButton(child, depth + 1, maxDepth, visibilityOptions);
       if (resolved && !isCancelElement(resolved)) return resolved;
     }
     return null;
   }
   function findContinueButton(promptElement) {
     if (!promptElement) return null;
+    const paperDialog = promptElement.closest?.(SELECTORS.PAPER_DIALOG) || null;
+    const visibilityOptions = isDocumentHidden() && paperDialog && paperDialog.getAttribute?.("aria-hidden") !== "true" ? { deferredOverlayElement: paperDialog } : void 0;
     const confirmBtnContainer = promptElement.querySelector(SELECTORS.CONFIRM_BUTTON);
-    if (confirmBtnContainer && isElementVisible(confirmBtnContainer) && !isCancelElement(confirmBtnContainer)) {
-      const resolved = resolveClickableButton(confirmBtnContainer);
-      if (resolved && isElementVisible(resolved) && !resolved.disabled && !isCancelElement(resolved)) {
+    if (confirmBtnContainer && checkVisualVisibility(confirmBtnContainer, visibilityOptions).isVisible && !isCancelElement(confirmBtnContainer)) {
+      const resolved = resolveClickableButton(confirmBtnContainer, 0, LIMITS.SHADOW_MAX_DEPTH, visibilityOptions);
+      if (resolved && checkVisualVisibility(resolved, visibilityOptions).isVisible && !resolved.disabled && !isCancelElement(resolved)) {
         return resolved;
       }
     }
@@ -2027,6 +2043,10 @@
           isHidden ? DIAGNOSTIC_EVENTS.WINDOW_OCCLUDED : DIAGNOSTIC_EVENTS.WINDOW_RESTORED,
           { visibilityState: document.visibilityState, hidden: document.hidden }
         );
+        const popupContainer = document.querySelector(SELECTORS.POPUP_CONTAINER);
+        if (popupContainer && popupContainer.isConnected) {
+          this.evaluatePrompt(popupContainer);
+        }
       };
       document.addEventListener("visibilitychange", this.visibilityListener);
     }
@@ -2125,7 +2145,7 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["style", "class", "aria-hidden"]
+        attributeFilter: ["style", "class", "aria-hidden", "opened"]
       });
       logDiagnosticEvent(DIAGNOSTIC_EVENTS.CONTAINER_OBSERVED);
       this.handleMutations(popupContainer, []);
@@ -2286,7 +2306,8 @@
         try {
           await logDiagnosticEvent(DIAGNOSTIC_EVENTS.PROMPT_DETECTED, {
             textSnippet: detection.textSnippet,
-            status: "confirmed"
+            status: "confirmed",
+            ...detection.deferredInBackground ? { deferredInBackground: true } : {}
           });
           let attempt = 0;
           let resumed = false;
@@ -2321,7 +2342,8 @@
             });
             resumed = await this.verifyPlaybackResumption(LIMITS.VERIFICATION_TIMEOUT_MS);
             const videoAfter = getVideoDiagnostics();
-            const dialogDismissed = !detection.promptElement.isConnected || !isElementVisible(detection.promptElement);
+            const parentPaperDialog = detection.promptElement.closest?.(SELECTORS.PAPER_DIALOG);
+            const dialogDismissed = !detection.promptElement.isConnected || parentPaperDialog?.getAttribute("aria-hidden") === "true" || !isElementVisible(detection.promptElement);
             if (resumed) {
               this.deduplicator.markSuccess(detection.promptElement);
               await logDiagnosticEvent(DIAGNOSTIC_EVENTS.PLAYBACK_VERIFIED, {
@@ -2357,6 +2379,9 @@
           this.isProcessing = false;
         }
       } else if (detection.status === "candidate_not_visible") {
+        if (detection.promptElement && !this.deduplicator.canAct(detection.promptElement) && !this.deduplicator.isPending(detection.promptElement) && !this.deduplicator.isCooldownActive()) {
+          this.deduplicator.unmark(detection.promptElement);
+        }
         await logDiagnosticEvent(DIAGNOSTIC_EVENTS.PROMPT_CANDIDATE_NOT_VISIBLE, {
           reason: detection.reason,
           textSnippet: detection.textSnippet,

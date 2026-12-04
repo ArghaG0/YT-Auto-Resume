@@ -174,4 +174,35 @@ describe('actions.js - Action & Safe Button Resolution Engine', () => {
     expect(result.success).toBe(false);
     expect(result.reason).toContain('null or undefined');
   });
+
+  it('resolves #confirm-button when parent tp-yt-paper-dialog is display:none in a hidden tab without aria-hidden', () => {
+    const paperDialog = document.createElement('tp-yt-paper-dialog');
+    paperDialog.style.display = 'none';
+    paperDialog.appendChild(promptContainer);
+    document.body.appendChild(paperDialog);
+
+    promptContainer.innerHTML = `
+      <div id="buttons">
+        <div id="confirm-button">
+          <button id="bg-confirm-btn">Yes</button>
+        </div>
+      </div>
+    `;
+
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    try {
+      const btn = findContinueButton(promptContainer);
+      expect(btn).not.toBeNull();
+      expect(btn?.id).toBe('bg-confirm-btn');
+
+      // Once YouTube sets aria-hidden="true" to close the dialog, it must NOT resolve
+      paperDialog.setAttribute('aria-hidden', 'true');
+      expect(findContinueButton(promptContainer)).toBeNull();
+    } finally {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+  });
 });

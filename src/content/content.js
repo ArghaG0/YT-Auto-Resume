@@ -190,6 +190,10 @@ export class YouTubeAutoResumeCoordinator {
         isHidden ? DIAGNOSTIC_EVENTS.WINDOW_OCCLUDED : DIAGNOSTIC_EVENTS.WINDOW_RESTORED,
         { visibilityState: document.visibilityState, hidden: document.hidden }
       );
+      const popupContainer = document.querySelector(SELECTORS.POPUP_CONTAINER);
+      if (popupContainer && popupContainer.isConnected) {
+        this.evaluatePrompt(popupContainer);
+      }
     };
 
     document.addEventListener('visibilitychange', this.visibilityListener);
@@ -312,7 +316,7 @@ export class YouTubeAutoResumeCoordinator {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['style', 'class', 'aria-hidden'],
+      attributeFilter: ['style', 'class', 'aria-hidden', 'opened'],
     });
 
     logDiagnosticEvent(DIAGNOSTIC_EVENTS.CONTAINER_OBSERVED);
@@ -507,6 +511,7 @@ export class YouTubeAutoResumeCoordinator {
         await logDiagnosticEvent(DIAGNOSTIC_EVENTS.PROMPT_DETECTED, {
           textSnippet: detection.textSnippet,
           status: 'confirmed',
+          ...(detection.deferredInBackground ? { deferredInBackground: true } : {}),
         });
 
         let attempt = 0;
@@ -553,7 +558,11 @@ export class YouTubeAutoResumeCoordinator {
 
           // Capture video telemetry and prompt status after click/verification
           const videoAfter = getVideoDiagnostics();
-          const dialogDismissed = !detection.promptElement.isConnected || !isElementVisible(detection.promptElement);
+          const parentPaperDialog = detection.promptElement.closest?.(SELECTORS.PAPER_DIALOG);
+          const dialogDismissed =
+            !detection.promptElement.isConnected ||
+            parentPaperDialog?.getAttribute('aria-hidden') === 'true' ||
+            !isElementVisible(detection.promptElement);
 
           if (resumed) {
             this.deduplicator.markSuccess(detection.promptElement);
@@ -592,6 +601,16 @@ export class YouTubeAutoResumeCoordinator {
         this.isProcessing = false;
       }
     } else if (detection.status === 'candidate_not_visible') {
+      // If a previously handled dialog genuinely closed (e.g. aria-hidden="true" or display:none),
+      // release its element lease once cooldown expires so reused DOM nodes work on subsequent prompts.
+      if (
+        detection.promptElement &&
+        !this.deduplicator.canAct(detection.promptElement) &&
+        !this.deduplicator.isPending(detection.promptElement) &&
+        !this.deduplicator.isCooldownActive()
+      ) {
+        this.deduplicator.unmark(detection.promptElement);
+      }
       await logDiagnosticEvent(DIAGNOSTIC_EVENTS.PROMPT_CANDIDATE_NOT_VISIBLE, {
         reason: detection.reason,
         textSnippet: detection.textSnippet,

@@ -3,7 +3,7 @@
  */
 
 import { SELECTORS } from '../../common/constants.js';
-import { checkVisualVisibility, isElementVisible } from '../../common/visibility.js';
+import { checkVisualVisibility, isElementVisible, isDocumentHidden } from '../../common/visibility.js';
 
 export { checkVisualVisibility, isElementVisible };
 
@@ -79,9 +79,17 @@ export function detectInactivityPrompt(container) {
   const dialogText = (confirmRenderer.textContent || '').toLowerCase().trim();
   const textSnippet = dialogText.slice(0, 120);
 
-  // Check visual visibility of the parent dialog or renderer
-  const parentDialog = confirmRenderer.closest(SELECTORS.PAPER_DIALOG) || confirmRenderer;
-  const parentVisibility = checkVisualVisibility(parentDialog);
+  // Check visual visibility of the parent dialog or renderer.
+  // In hidden/minimized tabs, Polymer may keep style="display: none" on tp-yt-paper-dialog
+  // until requestAnimationFrame runs on restore, while explicitly clearing aria-hidden.
+  const paperDialog = confirmRenderer.closest(SELECTORS.PAPER_DIALOG);
+  const parentDialog = paperDialog || confirmRenderer;
+  const deferredOverlayElement =
+    isDocumentHidden() && paperDialog && paperDialog.getAttribute('aria-hidden') !== 'true'
+      ? paperDialog
+      : null;
+  const visibilityOptions = deferredOverlayElement ? { deferredOverlayElement } : undefined;
+  const parentVisibility = checkVisualVisibility(parentDialog, visibilityOptions);
 
   if (!parentVisibility.isVisible) {
     const computed = typeof window !== 'undefined' && window.getComputedStyle ? window.getComputedStyle(parentDialog) : null;
@@ -125,7 +133,7 @@ export function detectInactivityPrompt(container) {
     };
   }
 
-  const btnVisibility = checkVisualVisibility(confirmBtn);
+  const btnVisibility = checkVisualVisibility(confirmBtn, visibilityOptions);
   if (!btnVisibility.isVisible) {
     const computedBtn = typeof window !== 'undefined' && window.getComputedStyle ? window.getComputedStyle(confirmBtn) : null;
     const rectBtn = typeof confirmBtn.getBoundingClientRect === 'function' ? confirmBtn.getBoundingClientRect() : null;
@@ -179,5 +187,6 @@ export function detectInactivityPrompt(container) {
     status: 'confirmed',
     promptElement: confirmRenderer,
     textSnippet,
+    deferredInBackground: Boolean(deferredOverlayElement),
   };
 }

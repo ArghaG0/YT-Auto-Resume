@@ -420,6 +420,93 @@ describe('detector.js - detectInactivityPrompt (Safety & Rejection Engine)', () 
     expect(result.status).toBe('ambiguous');
     expect(result.reason).toBe('lacks_inactivity_cues');
   });
+
+  it('confirms active background/minimized dialog when tp-yt-paper-dialog keeps display: none without aria-hidden', () => {
+    container.innerHTML = `
+      <tp-yt-paper-dialog role="dialog" style="display: none;">
+        <yt-confirm-dialog-renderer>
+          <div id="dialog-header"><h2>Video paused. Continue watching?</h2></div>
+          <div id="buttons">
+            <yt-button-renderer id="confirm-button">
+              <button>Yes</button>
+            </yt-button-renderer>
+          </div>
+        </yt-confirm-dialog-renderer>
+      </tp-yt-paper-dialog>
+    `;
+
+    const dialog = container.querySelector('tp-yt-paper-dialog');
+    const originalBodyRect = document.body.getBoundingClientRect;
+    document.body.getBoundingClientRect = () => ({ width: 1920, height: 1080, top: 0, bottom: 1080, left: 0, right: 1920 });
+    dialog.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 });
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    try {
+      const result = detectInactivityPrompt(container);
+      expect(result.status).toBe('confirmed');
+      expect(result.deferredInBackground).toBe(true);
+    } finally {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.body.getBoundingClientRect = originalBodyRect;
+    }
+  });
+
+  it('still rejects closed dialog (display: none + aria-hidden="true") when tab is hidden', () => {
+    container.innerHTML = `
+      <tp-yt-paper-dialog role="dialog" style="display: none;" aria-hidden="true">
+        <yt-confirm-dialog-renderer>
+          <div id="dialog-header"><h2>Still watching? Video will pause soon</h2></div>
+          <div id="buttons">
+            <yt-button-renderer id="confirm-button">
+              <button>Yes</button>
+            </yt-button-renderer>
+          </div>
+        </yt-confirm-dialog-renderer>
+      </tp-yt-paper-dialog>
+    `;
+
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    try {
+      const result = detectInactivityPrompt(container);
+      expect(result.status).toBe('candidate_not_visible');
+      expect(result.reason).toBe('inline_display_none');
+    } finally {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+  });
+
+  it('still rejects hidden #confirm-button even when parent dialog is deferred in background tab', () => {
+    container.innerHTML = `
+      <tp-yt-paper-dialog role="dialog" style="display: none;">
+        <yt-confirm-dialog-renderer>
+          <div id="dialog-header"><h2>Video paused. Continue watching?</h2></div>
+          <div id="buttons">
+            <yt-button-renderer id="confirm-button" style="display: none;">
+              <button>Yes</button>
+            </yt-button-renderer>
+          </div>
+        </yt-confirm-dialog-renderer>
+      </tp-yt-paper-dialog>
+    `;
+
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    try {
+      const result = detectInactivityPrompt(container);
+      expect(result.status).toBe('candidate_not_visible');
+      expect(result.reason).toBe('inline_display_none');
+      expect(result.details.rejectionTarget).toBe('confirm_button');
+    } finally {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+  });
 });
 
 describe('checkVisualVisibility & isElementVisible utility validation', () => {

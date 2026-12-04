@@ -4,7 +4,7 @@
  */
 
 import { SELECTORS, LIMITS } from '../../common/constants.js';
-import { isElementVisible } from './detector.js';
+import { checkVisualVisibility, isDocumentHidden } from '../../common/visibility.js';
 
 const CANCEL_TERMS = ['cancel', 'no', 'abbruch', 'annuler', 'cancelar', 'annulla', 'отмена', 'キャンセル', '취소', 'रद्द'];
 
@@ -32,7 +32,7 @@ export function isCancelElement(element) {
  * @param {number} [maxDepth=LIMITS.SHADOW_MAX_DEPTH]
  * @returns {HTMLButtonElement|Element|null}
  */
-export function resolveClickableButton(element, depth = 0, maxDepth = LIMITS.SHADOW_MAX_DEPTH) {
+export function resolveClickableButton(element, depth = 0, maxDepth = LIMITS.SHADOW_MAX_DEPTH, visibilityOptions = undefined) {
   if (!element || depth > maxDepth) return null;
   if (isCancelElement(element)) return null;
 
@@ -43,7 +43,7 @@ export function resolveClickableButton(element, depth = 0, maxDepth = LIMITS.SHA
 
   if (isDirectInteractive) {
     const isDisabled = element.disabled || element.getAttribute('aria-disabled') === 'true';
-    if (isElementVisible(element) && !isDisabled && !isCancelElement(element)) {
+    if (checkVisualVisibility(element, visibilityOptions).isVisible && !isDisabled && !isCancelElement(element)) {
       return element;
     }
     return null;
@@ -52,37 +52,37 @@ export function resolveClickableButton(element, depth = 0, maxDepth = LIMITS.SHA
   // 2. If the element hosts an open shadowRoot, search inside it
   if (element.shadowRoot) {
     const shadowNativeBtn = element.shadowRoot.querySelector(SELECTORS.NATIVE_BUTTON);
-    if (shadowNativeBtn && isElementVisible(shadowNativeBtn) && !shadowNativeBtn.disabled && !isCancelElement(shadowNativeBtn)) {
+    if (shadowNativeBtn && checkVisualVisibility(shadowNativeBtn, visibilityOptions).isVisible && !shadowNativeBtn.disabled && !isCancelElement(shadowNativeBtn)) {
       return shadowNativeBtn;
     }
 
     const shadowRoleBtn = element.shadowRoot.querySelector('[role="button"]');
-    if (shadowRoleBtn && isElementVisible(shadowRoleBtn) && shadowRoleBtn.getAttribute('aria-disabled') !== 'true' && !isCancelElement(shadowRoleBtn)) {
+    if (shadowRoleBtn && checkVisualVisibility(shadowRoleBtn, visibilityOptions).isVisible && shadowRoleBtn.getAttribute('aria-disabled') !== 'true' && !isCancelElement(shadowRoleBtn)) {
       return shadowRoleBtn;
     }
 
     const shadowChildren = element.shadowRoot.children || [];
     for (const child of shadowChildren) {
-      const resolved = resolveClickableButton(child, depth + 1, maxDepth);
+      const resolved = resolveClickableButton(child, depth + 1, maxDepth, visibilityOptions);
       if (resolved && !isCancelElement(resolved)) return resolved;
     }
   }
 
   // 3. Search direct native button or role="button" in light DOM
   const directNativeBtn = element.querySelector(SELECTORS.NATIVE_BUTTON);
-  if (directNativeBtn && isElementVisible(directNativeBtn) && !directNativeBtn.disabled && !isCancelElement(directNativeBtn)) {
+  if (directNativeBtn && checkVisualVisibility(directNativeBtn, visibilityOptions).isVisible && !directNativeBtn.disabled && !isCancelElement(directNativeBtn)) {
     return directNativeBtn;
   }
 
   const directRoleBtn = element.querySelector('[role="button"]');
-  if (directRoleBtn && isElementVisible(directRoleBtn) && directRoleBtn.getAttribute('aria-disabled') !== 'true' && !isCancelElement(directRoleBtn)) {
+  if (directRoleBtn && checkVisualVisibility(directRoleBtn, visibilityOptions).isVisible && directRoleBtn.getAttribute('aria-disabled') !== 'true' && !isCancelElement(directRoleBtn)) {
     return directRoleBtn;
   }
 
   // 4. Recursively traverse child elements (e.g. yt-button-shape, wrappers)
   const children = element.children || [];
   for (const child of children) {
-    const resolved = resolveClickableButton(child, depth + 1, maxDepth);
+    const resolved = resolveClickableButton(child, depth + 1, maxDepth, visibilityOptions);
     if (resolved && !isCancelElement(resolved)) return resolved;
   }
 
@@ -98,11 +98,17 @@ export function resolveClickableButton(element, depth = 0, maxDepth = LIMITS.SHA
 export function findContinueButton(promptElement) {
   if (!promptElement) return null;
 
+  const paperDialog = promptElement.closest?.(SELECTORS.PAPER_DIALOG) || null;
+  const visibilityOptions =
+    isDocumentHidden() && paperDialog && paperDialog.getAttribute?.('aria-hidden') !== 'true'
+      ? { deferredOverlayElement: paperDialog }
+      : undefined;
+
   // Primary and ONLY target: #confirm-button inside the confirm dialog
   const confirmBtnContainer = promptElement.querySelector(SELECTORS.CONFIRM_BUTTON);
-  if (confirmBtnContainer && isElementVisible(confirmBtnContainer) && !isCancelElement(confirmBtnContainer)) {
-    const resolved = resolveClickableButton(confirmBtnContainer);
-    if (resolved && isElementVisible(resolved) && !resolved.disabled && !isCancelElement(resolved)) {
+  if (confirmBtnContainer && checkVisualVisibility(confirmBtnContainer, visibilityOptions).isVisible && !isCancelElement(confirmBtnContainer)) {
+    const resolved = resolveClickableButton(confirmBtnContainer, 0, LIMITS.SHADOW_MAX_DEPTH, visibilityOptions);
+    if (resolved && checkVisualVisibility(resolved, visibilityOptions).isVisible && !resolved.disabled && !isCancelElement(resolved)) {
       return resolved;
     }
   }

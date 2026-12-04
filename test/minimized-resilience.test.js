@@ -428,4 +428,49 @@ describe('minimized-resilience.test.js - Minimized Window & Verification Suite',
     expect(details.styleDisplay).toBe('none');
     expect(details.rejectionTarget).toBe('parent_dialog');
   });
+
+  it('clicks and verifies playback in hidden/minimized tabs when tp-yt-paper-dialog retains display: none without aria-hidden', async () => {
+    const popupContainer = document.createElement('ytd-popup-container');
+    document.body.appendChild(popupContainer);
+
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'paused', { value: true, writable: true });
+    Object.defineProperty(video, 'readyState', { value: 4, writable: true });
+    document.body.appendChild(video);
+
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+
+    try {
+      await coordinator.init();
+
+      let clickCount = 0;
+      const dialog = createMockPromptDialog(() => {
+        clickCount++;
+        video.paused = false;
+        video.dispatchEvent(new Event('playing'));
+      });
+      // Polymer leaves style="display: none" while document.hidden === true, but clears aria-hidden
+      dialog.style.display = 'none';
+      dialog.removeAttribute('aria-hidden');
+
+      popupContainer.appendChild(dialog);
+
+      await vi.waitFor(async () => {
+        const logs = await getDiagnosticLogs();
+        const eventNames = logs.map((l) => l.event);
+        expect(clickCount).toBe(1);
+        expect(eventNames).toContain('prompt_detected');
+        expect(eventNames).toContain('continue_clicked');
+        expect(eventNames).toContain('playback_verified');
+      }, { timeout: 2000, interval: 25 });
+
+      const logs = await getDiagnosticLogs();
+      const detectedLog = logs.find((l) => l.event === 'prompt_detected');
+      expect(JSON.parse(detectedLog.details).deferredInBackground).toBe(true);
+    } finally {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+  });
 });
